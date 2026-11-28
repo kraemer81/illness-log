@@ -24,6 +24,16 @@
   --color-error: light-dark(#ba1a1a, #ffb4ab);
   --color-on-error: light-dark(#ffffff, #690005);
 
+  /* Person palette (PERSON_COLORS); each readable as a dot on either surface. */
+  --color-person-red: light-dark(#d32f2f, #ef9a9a);
+  --color-person-orange: light-dark(#e65100, #ffb74d);
+  --color-person-yellow: light-dark(#b28704, #fff176);
+  --color-person-green: light-dark(#2e7d32, #a5d6a7);
+  --color-person-teal: light-dark(#00796b, #80cbc4);
+  --color-person-blue: light-dark(#1565c0, #90caf9);
+  --color-person-purple: light-dark(#7b1fa2, #ce93d8);
+  --color-person-pink: light-dark(#c2185b, #f48fb1);
+
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;

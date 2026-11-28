@@ -1,16 +1,34 @@
 import Dexie, { liveQuery, type EntityTable, type Observable } from 'dexie';
 import {
   DEFAULT_SETTINGS,
+  isIsoDate,
+  localIsoDate,
+  nameError,
+  nameKey,
+  PERSON_COLORS,
   SEED_MEDICATIONS,
   SEED_SYMPTOMS,
+  ValidationError,
+  type PersonColor,
   type ThemePreference,
   type Unit,
 } from './rules';
 
-export { ValidationError, THEME_PREFERENCES, UNITS, type ThemePreference, type Unit } from './rules';
+export {
+  ValidationError,
+  localIsoDate,
+  PERSON_COLORS,
+  THEME_PREFERENCES,
+  UNITS,
+  type PersonColor,
+  type ThemePreference,
+  type Unit,
+} from './rules';
 
 export interface Settings {
   themePreference: ThemePreference;
+  /** The person last selected on the Erfassen tab; never names a deleted person. */
+  lastPersonId?: string;
 }
 
 /** Fields every stored record has (ADR 0001). */
@@ -26,10 +44,16 @@ interface RecordMeta {
 export interface Person extends RecordMeta {
   /** Unique regardless of case. */
   name: string;
-  color: string;
+  color: PersonColor;
   /** Local calendar date, `YYYY-MM-DD`. */
   birthDate?: string;
 }
+
+/** The editable fields of a person; a missing birth date is removed. */
+export type PersonFields = Pick<Person, 'name' | 'color' | 'birthDate'>;
+
+/** A person to add; the color defaults to the first palette color no other person uses. */
+export type NewPerson = Omit<PersonFields, 'color'> & { color?: PersonColor };
 
 export interface Medication extends RecordMeta {
   /** Unique among medications regardless of case. */
@@ -80,8 +104,9 @@ function settingRows(settings: Partial<Settings>): SettingRow[] {
   return Object.entries(settings).map(([key, value]) => ({ key, value }) as SettingRow);
 }
 
-function newMeta(now = new Date().toISOString()): RecordMeta {
-  return { id: crypto.randomUUID(), createdAt: now, updatedAt: now };
+function newMeta(now: Date): RecordMeta {
+  const timestamp = now.toISOString();
+  return { id: crypto.randomUUID(), createdAt: timestamp, updatedAt: timestamp };
 }
 
 class IllnessLogDb extends Dexie {
@@ -91,7 +116,7 @@ class IllnessLogDb extends Dexie {
   symptoms!: EntityTable<Symptom, 'id'>;
   entries!: EntityTable<Entry, 'id'>;
 
-  constructor(name: string) {
+  constructor(name: string, now: () => Date) {
     super(name);
     this.version(1).stores({
       settings: 'key',
@@ -104,10 +129,10 @@ class IllnessLogDb extends Dexie {
     this.on('populate', async (tx) => {
       await tx
         .table('medications')
-        .bulkAdd(SEED_MEDICATIONS.map((m) => ({ ...newMeta(), ...m, archived: false })));
+        .bulkAdd(SEED_MEDICATIONS.map((m) => ({ ...newMeta(now()), ...m, archived: false })));
       await tx
         .table('symptoms')
-        .bulkAdd(SEED_SYMPTOMS.map((name) => ({ ...newMeta(), name, archived: false })));
+        .bulkAdd(SEED_SYMPTOMS.map((name) => ({ ...newMeta(now()), name, archived: false })));
     });
   }
 }
@@ -126,6 +151,8 @@ export interface ReadProblem {
 export interface StoreOptions {
   /** After how long an unfinished read is reported as slow. */
   slowReadMs?: number;
+  /** The current time, for timestamps and "today". Defaults to the real time. */
+  now?: () => Date;
 }
 
 /**
@@ -137,6 +164,17 @@ export interface IllnessLogStore {
   /** Emits the current settings and again after every change. */
   watchSettings(): Observable<Settings>;
   updateSettings(changes: Partial<Settings>): Promise<void>;
+  /** All persons in creation order. */
+  listPersons(): Promise<Person[]>;
+  /** Emits all persons in creation order and again after every change. */
+  watchPersons(): Observable<Person[]>;
+  addPerson(person: NewPerson): Promise<Person>;
+  /** Replaces the person's editable fields. */
+  updatePerson(id: string, person: PersonFields): Promise<void>;
+  /** Deletes the person together with all of their entries. */
+  deletePerson(id: string): Promise<void>;
+  /** Number of entries logged for this person. */
+  countEntries(personId: string): Promise<number>;
   /** All medications, archived ones included, sorted by name. */
   listMedications(): Promise<Medication[]>;
   /** All symptoms, archived ones included, sorted by name. */
@@ -152,9 +190,9 @@ const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompar
 
 export async function openIllnessLogStore(
   name = 'illness-log',
-  { slowReadMs = 5000 }: StoreOptions = {},
+  { slowReadMs = 5000, now = () => new Date() }: StoreOptions = {},
 ): Promise<IllnessLogStore> {
-  const db = new IllnessLogDb(name);
+  const db = new IllnessLogDb(name, now);
   await db.open();
 
   const readProblemListeners = new Set<(problem: ReadProblem) => void>();
@@ -181,9 +219,57 @@ export async function openIllnessLogStore(
   }
 
   async function readSettings(): Promise<Settings> {
-    const rows = await db.settings.toArray();
-    const stored = Object.fromEntries(rows.map((row) => [row.key, row.value]));
-    return { ...DEFAULT_SETTINGS, ...stored };
+    return db.transaction('r', db.settings, db.persons, async () => {
+      const rows = await db.settings.toArray();
+      const { lastPersonId, ...stored }: Partial<Settings> = Object.fromEntries(
+        rows.map((row) => [row.key, row.value]),
+      );
+      // A deleted person's id is ignored rather than cleaned up on delete.
+      const lastPersonExists = lastPersonId !== undefined && (await db.persons.get(lastPersonId));
+      return { ...DEFAULT_SETTINGS, ...stored, ...(lastPersonExists && { lastPersonId }) };
+    });
+  }
+
+  /**
+   * Normalises a person's fields and rejects values the user has to correct.
+   * `ownId` is the person being edited. Must run inside a transaction that
+   * includes the persons table.
+   */
+  async function validatePerson(person: NewPerson, ownId?: string): Promise<NewPerson> {
+    const name = person.name.trim();
+    const error = nameError(name);
+    if (error) throw new ValidationError(error);
+    const key = nameKey(name);
+    const clash = await db.persons.filter((p) => p.id !== ownId && nameKey(p.name) === key).first();
+    if (clash) {
+      throw new ValidationError(`Es gibt bereits eine Person mit dem Namen „${clash.name}“.`);
+    }
+    if (person.color !== undefined && !PERSON_COLORS.includes(person.color)) {
+      throw new ValidationError('Bitte wähle eine Farbe aus der Palette.');
+    }
+    if (person.birthDate !== undefined) {
+      if (!isIsoDate(person.birthDate)) {
+        throw new ValidationError('Bitte gib ein gültiges Geburtsdatum ein.');
+      }
+      if (person.birthDate > localIsoDate(now())) {
+        throw new ValidationError('Das Geburtsdatum darf nicht in der Zukunft liegen.');
+      }
+    }
+    return {
+      name,
+      ...(person.color !== undefined && { color: person.color }),
+      ...(person.birthDate !== undefined && { birthDate: person.birthDate }),
+    };
+  }
+
+  /** The first palette color no person uses, else the first color. */
+  async function unusedColor(): Promise<PersonColor> {
+    const used = new Set((await db.persons.toArray()).map((p) => p.color));
+    return PERSON_COLORS.find((color) => !used.has(color)) ?? PERSON_COLORS[0];
+  }
+
+  async function readPersons(): Promise<Person[]> {
+    return (await db.persons.toArray()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   return {
@@ -195,6 +281,51 @@ export async function openIllnessLogStore(
 
     async updateSettings(changes) {
       await db.settings.bulkPut(settingRows(changes));
+    },
+
+    listPersons: readPersons,
+
+    watchPersons() {
+      return watch('Personen', readPersons);
+    },
+
+    async addPerson(person) {
+      return db.transaction('rw', db.persons, async () => {
+        const valid = await validatePerson(person);
+        const row: Person = {
+          ...newMeta(now()),
+          ...valid,
+          color: valid.color ?? (await unusedColor()),
+        };
+        await db.persons.add(row);
+        return row;
+      });
+    },
+
+    async updatePerson(id, person) {
+      await db.transaction('rw', db.persons, async () => {
+        const current = await db.persons.get(id);
+        if (!current) throw new ValidationError('Diese Person gibt es nicht mehr.');
+        const valid = await validatePerson(person, id);
+        await db.persons.put({
+          id,
+          createdAt: current.createdAt,
+          updatedAt: now().toISOString(),
+          ...valid,
+          color: valid.color ?? current.color,
+        });
+      });
+    },
+
+    async deletePerson(id) {
+      await db.transaction('rw', db.persons, db.entries, async () => {
+        await db.entries.where('personId').equals(id).delete();
+        await db.persons.delete(id);
+      });
+    },
+
+    countEntries(personId) {
+      return db.entries.where('personId').equals(personId).count();
     },
 
     async listMedications() {
