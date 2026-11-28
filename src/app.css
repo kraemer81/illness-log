@@ -1,0 +1,222 @@
+/*
+ * Design tokens (Material-3-like). Each colour is light-dark(light, dark); the
+ * active scheme follows the OS unless data-theme forces light or dark.
+ */
+:root {
+  color-scheme: light dark;
+
+  --color-primary: light-dark(#0061a4, #9ecaff);
+  --color-on-primary: light-dark(#ffffff, #003258);
+  --color-primary-container: light-dark(#d1e4ff, #00497d);
+  --color-on-primary-container: light-dark(#001d36, #d1e4ff);
+  --color-secondary-container: light-dark(#d7e3f7, #3b4858);
+  --color-on-secondary-container: light-dark(#101c2b, #d7e3f7);
+  --color-surface: light-dark(#fdfcff, #1a1c1e);
+  --color-on-surface: light-dark(#1a1c1e, #e3e2e6);
+  --color-on-surface-variant: light-dark(#43474e, #c3c7cf);
+  --color-surface-container: light-dark(#eff0f4, #1e2023);
+  --color-surface-container-high: light-dark(#e9eaee, #292a2d);
+  --color-inverse-surface: light-dark(#2f3033, #e3e2e6);
+  --color-inverse-on-surface: light-dark(#f1f0f4, #2f3033);
+  --color-inverse-primary: light-dark(#9ecaff, #0061a4);
+  --color-outline: light-dark(#73777f, #8d9199);
+  --color-outline-variant: light-dark(#c3c7cf, #43474e);
+  --color-error: light-dark(#ba1a1a, #ffb4ab);
+  --color-on-error: light-dark(#ffffff, #690005);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --radius-xl: 28px;
+  --radius-full: 999px;
+
+  --touch-target: 48px;
+  --nav-height: 80px;
+
+  --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-size-body: 1rem;
+  --font-size-label: 0.875rem;
+  --font-size-title: 1.375rem;
+
+  --elevation-2: 0 2px 6px rgb(0 0 0 / 0.15), 0 1px 2px rgb(0 0 0 / 0.3);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-family);
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  /* Long-pressing a button must not select its label or open a callout menu. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-weight: 500;
+}
+
+h2 {
+  font-size: var(--font-size-body);
+  margin-bottom: var(--space-3);
+}
+
+.card {
+  padding: var(--space-4);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-l);
+  background: var(--color-surface-container-high);
+}
+
+.card + .card {
+  margin-top: var(--space-4);
+}
+
+/* Buttons: text, tonal and filled variants; add .danger for destructive actions. */
+button.text,
+button.tonal,
+button.filled {
+  min-height: var(--touch-target);
+  padding: 0 var(--space-4);
+  border: none;
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-label);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button.text {
+  padding: 0 var(--space-3);
+  background: none;
+  color: var(--color-primary);
+}
+
+button.tonal {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+}
+
+button.filled {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+button.text.danger {
+  color: var(--color-error);
+}
+
+button.filled.danger {
+  background: var(--color-error);
+  color: var(--color-on-error);
+}
+
+button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+/* A labelled form field: `<label class="field"><span>Label</span><input /></label>`. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-label);
+  color: var(--color-on-surface-variant);
+}
+
+.field input,
+.field select {
+  min-height: var(--touch-target);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-s);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  font: inherit;
+  font-size: var(--font-size-body);
+}
+
+.field input:focus,
+.field select:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -1px;
+}
+
+/* Secondary, explanatory text. */
+.hint {
+  margin: 0 0 var(--space-3);
+  color: var(--color-on-surface-variant);
+}
+
+/* A rejected input or a failed save. */
+.error {
+  margin: 0;
+  color: var(--color-error);
+  font-size: var(--font-size-label);
+}
+
+/* Modal dialogs opened with showModal(). */
+dialog {
+  max-width: min(400px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-5);
+  border: none;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-container-high);
+  color: var(--color-on-surface);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+dialog h2 {
+  font-size: var(--font-size-title);
+  overflow-wrap: anywhere;
+}
+
+dialog p {
+  margin: 0 0 var(--space-5);
+  color: var(--color-on-surface-variant);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
