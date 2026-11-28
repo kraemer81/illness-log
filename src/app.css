@@ -78,6 +78,11 @@ body {
   height: 100%;
 }
 
+/* Scrolling something into view keeps it clear of the bottom navigation. */
+html {
+  scroll-padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom));
+}
+
 body {
   font-family: var(--font-family);
   font-size: var(--font-size-body);

@@ -74,8 +74,8 @@ _UI:_ ohne Uhrzeit, ganztags.
 
 ### Dose status
 
-On the Erfassen tab, per selected person: for each medication the latest dose within the last 24 hours (untimed doses: dated today or yesterday), with the elapsed time and, if a minimum interval is set and the dose is timed, the earliest next dose.
-_UI:_ zuletzt gegeben, frühestens ab.
+On the Erfassen tab, per selected person: for each medication the latest dose within the last 24 hours (untimed doses: dated today or yesterday), with the elapsed time and, if a minimum interval is set and the dose is timed, the earliest next dose. "Erneut geben" pre-fills the entry form with that dose's medication, amount and symptoms, given now; it never saves.
+_UI:_ zuletzt gegeben, frühestens ab, Erneut geben.
 
 ### Overview
 

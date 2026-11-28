@@ -1,8 +1,16 @@
-import Dexie, { liveQuery, type EntityTable, type Observable } from 'dexie';
+import Dexie, {
+  liveQuery,
+  type EntityTable,
+  type Observable,
+  type Observer,
+  type Subscription,
+} from 'dexie';
 import {
+  addDays,
   DEFAULT_SETTINGS,
   isIsoDate,
   localIsoDate,
+  localMoment,
   nameError,
   nameKey,
   normalizeEntry,
@@ -18,6 +26,7 @@ import {
 
 export {
   ValidationError,
+  addDays,
   localIsoDate,
   localTime,
   nameKey,
@@ -149,6 +158,27 @@ export interface HistoryDay {
   entries: HistoryEntry[];
 }
 
+/**
+ * One medication in a person's dose status: its latest recent dose. Recent is
+ * a timed dose within the 24 hours before now, or an untimed dose dated today
+ * or yesterday.
+ */
+export interface DoseStatusLine {
+  /** The entry holding the dose. */
+  entryId: string;
+  medication: Medication;
+  /** In the medication's unit. */
+  amount?: number;
+  /** `YYYY-MM-DD`. */
+  date: string;
+  /** `HH:mm`, or `null` for an untimed dose. */
+  time: string | null;
+  /** The symptoms of the entry holding the dose. */
+  symptomIds: string[];
+  /** Whole minutes since a timed dose; unset for an untimed one. */
+  elapsedMinutes?: number;
+}
+
 interface SettingRow {
   key: keyof Settings;
   value: Settings[keyof Settings];
@@ -207,6 +237,8 @@ export interface StoreOptions {
   slowReadMs?: number;
   /** The current time, for timestamps and "today". Defaults to the real time. */
   now?: () => Date;
+  /** How often a watched dose status is re-evaluated without a data change. */
+  statusRefreshMs?: number;
 }
 
 /**
@@ -245,6 +277,13 @@ export interface IllnessLogStore {
    * `undefined` if there is none or it had no amount. Never from another person.
    */
   lastAmount(personId: string, medicationId: string): Promise<number | undefined>;
+  /** Per medication the person's latest recent dose, newest first; see `DoseStatusLine`. */
+  listDoseStatus(personId: string): Promise<DoseStatusLine[]>;
+  /**
+   * Emits the dose status like `listDoseStatus`, again after every change and
+   * at least once a minute, so elapsed times and the 24-hour window keep up.
+   */
+  watchDoseStatus(personId: string): Observable<DoseStatusLine[]>;
   /** Validates and stores a new entry; rejects with a German `ValidationError`. */
   addEntry(entry: NewEntry): Promise<Entry>;
   /**
@@ -277,9 +316,105 @@ function byHistoryOrder(a: Entry, b: Entry): number {
   );
 }
 
+/**
+ * Sorts doses like the moment they were given, an untimed dose at the start
+ * of its day, then by creation.
+ */
+const doseOrderKey = (e: Entry) => `${e.date}T${e.time ?? '00:00'}|${e.createdAt}`;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+
+/**
+ * A person's doses that were or could be recent when they were read. As time
+ * only moves on, they still include every dose that is recent later.
+ */
+interface RecentDoses {
+  entries: Entry[];
+  medicationById: Map<string, Medication>;
+}
+
+/** The dose status at `moment` from doses read at or before `moment`. */
+function doseStatus({ entries, medicationById }: RecentDoses, moment: Date): DoseStatusLine[] {
+  const today = localIsoDate(moment);
+  const yesterday = addDays(today, -1);
+  const elapsedMs = (e: Entry) => moment.getTime() - localMoment(e.date, e.time!).getTime();
+  const isRecent = (e: Entry) =>
+    e.time === null
+      ? e.date === today || e.date === yesterday
+      : elapsedMs(e) >= 0 && elapsedMs(e) <= DAY_MS;
+  const latest = new Map<string, Entry>();
+  for (const e of entries.filter(isRecent)) {
+    const found = latest.get(e.dose!.medicationId);
+    if (!found || doseOrderKey(e) > doseOrderKey(found)) latest.set(e.dose!.medicationId, e);
+  }
+  return [...latest.values()]
+    .sort((a, b) => doseOrderKey(b).localeCompare(doseOrderKey(a)))
+    .map((e) => ({
+      entryId: e.id,
+      medication: medicationById.get(e.dose!.medicationId)!,
+      ...(e.dose!.amount !== undefined && { amount: e.dose!.amount }),
+      date: e.date,
+      time: e.time,
+      symptomIds: e.symptomIds,
+      ...(e.time !== null && { elapsedMinutes: Math.floor(elapsedMs(e) / MINUTE_MS) }),
+    }));
+}
+
+/**
+ * Emits `map` of every value of `source`, and again every `intervalMs` for the
+ * latest value, so a result that depends on the clock keeps up with it.
+ */
+function ticking<T, R>(source: Observable<T>, map: (value: T) => R, intervalMs: number): Observable<R> {
+  const observable: Observable<R> = {
+    subscribe(
+      observerOrNext?: Observer<R> | ((value: R) => void) | null,
+      error?: ((error: unknown) => void) | null,
+      complete?: (() => void) | null,
+    ): Subscription {
+      const observer: Observer<R> =
+        typeof observerOrNext === 'object' && observerOrNext !== null
+          ? observerOrNext
+          : {
+              next: observerOrNext ?? undefined,
+              error: error ?? undefined,
+              complete: complete ?? undefined,
+            };
+      let latest: { value: T } | undefined;
+      const emit = () => latest && observer.next?.(map(latest.value));
+      const timer = setInterval(emit, intervalMs);
+      const inner = source.subscribe({
+        next(value) {
+          latest = { value };
+          emit();
+        },
+        error(e) {
+          clearInterval(timer);
+          observer.error?.(e);
+        },
+        complete() {
+          clearInterval(timer);
+          observer.complete?.();
+        },
+      });
+      return {
+        unsubscribe() {
+          clearInterval(timer);
+          inner.unsubscribe();
+        },
+        get closed() {
+          return inner.closed;
+        },
+      };
+    },
+    [Symbol.observable]: () => observable,
+  };
+  return observable;
+}
+
 export async function openIllnessLogStore(
   name = 'illness-log',
-  { slowReadMs = 5000, now = () => new Date() }: StoreOptions = {},
+  { slowReadMs = 5000, now = () => new Date(), statusRefreshMs = 60_000 }: StoreOptions = {},
 ): Promise<IllnessLogStore> {
   const db = new IllnessLogDb(name, now);
   await db.open();
@@ -437,6 +572,22 @@ export async function openIllnessLogStore(
     });
   }
 
+  /** This person's doses dated yesterday or later, which covers every recent dose. */
+  async function readRecentDoses(personId: string): Promise<RecentDoses> {
+    const since = addDays(localIsoDate(now()), -1);
+    return db.transaction('r', [db.medications, db.entries], async () => {
+      const [entries, medications] = await Promise.all([
+        db.entries
+          .where('[personId+date]')
+          .between([personId, since], [personId, Dexie.maxKey])
+          .filter((e) => e.dose !== undefined)
+          .toArray(),
+        db.medications.toArray(),
+      ]);
+      return { entries, medicationById: new Map(medications.map((m) => [m.id, m])) };
+    });
+  }
+
   async function readHistory(): Promise<HistoryDay[]> {
     return db.transaction(
       'r',
@@ -555,6 +706,18 @@ export async function openIllnessLogStore(
         undefined,
       );
       return latest?.dose?.amount;
+    },
+
+    async listDoseStatus(personId) {
+      return doseStatus(await readRecentDoses(personId), now());
+    },
+
+    watchDoseStatus(personId) {
+      return ticking(
+        watch('Zuletzt gegeben', () => readRecentDoses(personId)),
+        (doses) => doseStatus(doses, now()),
+        statusRefreshMs,
+      );
     },
 
     async addEntry(entry) {

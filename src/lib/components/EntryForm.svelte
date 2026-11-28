@@ -7,6 +7,7 @@
     localTime,
     nameKey,
     UNITS,
+    type DoseStatusLine,
     type Medication,
     type MedicationRef,
     type NewEntry,
@@ -63,6 +64,8 @@
   let untimed = $state(false);
   /** Latest date the date field offers; set when the time is changed. */
   let maxDate = $state('');
+
+  let submitButton = $state<HTMLButtonElement>();
 
   let error = $state<string | undefined>();
   let saving = $state(false);
@@ -251,6 +254,32 @@
     resetTime();
   }
 
+  /**
+   * "Erneut geben": fills the form with this dose's medication, amount and
+   * symptoms, given now, and scrolls Speichern into view. Nothing is saved.
+   * Symptoms that are no longer offered are left out.
+   */
+  export async function repeat(line: DoseStatusLine) {
+    reset();
+    clearFeedback();
+    medicationId = line.medication.id;
+    if (line.amount !== undefined) amountText = formatAmount(line.amount);
+    // Keeps the pre-filled amount even if the last amount arrives later.
+    amountTyped = true;
+    const offered = new Set(symptoms.map((s) => s.id));
+    symptomIds = line.symptomIds.filter((id) => offered.has(id));
+    await tick();
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    submitButton?.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  }
+
+  /** Hides the error and the "saved" message. */
+  function clearFeedback() {
+    error = undefined;
+    saved = false;
+    clearTimeout(savedTimer);
+  }
+
   /** The dose the form describes, or a German message why it can't be built. */
   function buildDose(): NewEntry['dose'] | string {
     if (!medication && !newMedication) return undefined;
@@ -294,9 +323,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    error = undefined;
-    saved = false;
-    clearTimeout(savedTimer);
+    clearFeedback();
     const entry = buildEntry();
     if (typeof entry === 'string') {
       error = entry;
@@ -479,7 +506,7 @@
 
   <div class="actions">
     <p class="saved" role="status">{saved ? 'Eintrag gespeichert.' : ''}</p>
-    <button type="submit" class="filled" disabled={saving}>Speichern</button>
+    <button bind:this={submitButton} type="submit" class="filled" disabled={saving}>Speichern</button>
   </div>
 </form>
 

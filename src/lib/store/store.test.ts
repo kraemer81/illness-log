@@ -778,6 +778,125 @@ describe('entries', () => {
     });
   });
 
+  describe('dose status', () => {
+    /** Adds a dose of Ibuprofen for Mia, with `fields` on top. */
+    async function give(fields: Partial<NewEntry> = {}) {
+      return store.addEntry(entry({ dose: { medication: { id: ibuprofen.id } }, ...fields }));
+    }
+
+    it('shows a timed dose with its amount, symptoms and the minutes since', async () => {
+      const given = await give({
+        dose: { medication: { id: ibuprofen.id }, amount: 150 },
+        symptoms: [symptom('Fieber'), symptom('Kopfschmerzen')],
+        time: '06:40',
+      });
+
+      const [line, ...rest] = await store.listDoseStatus(mia.id);
+
+      expect(rest).toEqual([]);
+      expect(line).toMatchObject({
+        entryId: given.id,
+        medication: { id: ibuprofen.id, name: 'Ibuprofen', unit: 'mg' },
+        amount: 150,
+        date: '2026-11-28',
+        time: '06:40',
+        symptomIds: [symptomIds['Fieber'], symptomIds['Kopfschmerzen']],
+        elapsedMinutes: 200,
+      });
+    });
+
+    it('shows a timed dose for 24 hours', async () => {
+      await give({ date: '2026-11-27', time: '09:59' });
+      expect(await store.listDoseStatus(mia.id)).toEqual([]);
+
+      await give({ date: '2026-11-27', time: '10:00' });
+      expect((await store.listDoseStatus(mia.id)).map((l) => l.elapsedMinutes)).toEqual([1440]);
+
+      clock = new Date('2026-11-28T10:01:00');
+      expect(await store.listDoseStatus(mia.id)).toEqual([]);
+    });
+
+    it('shows an untimed dose dated today or yesterday, without minutes since', async () => {
+      await give({ date: '2026-11-27', time: null });
+
+      clock = new Date('2026-11-28T23:59:00');
+      const [line] = await store.listDoseStatus(mia.id);
+      expect(line?.date).toBe('2026-11-27');
+      expect(line).not.toHaveProperty('elapsedMinutes');
+
+      clock = new Date('2026-11-29T00:00:00');
+      expect(await store.listDoseStatus(mia.id)).toEqual([]);
+    });
+
+    it('does not show an untimed dose dated two days ago', async () => {
+      await give({ date: '2026-11-26', time: null });
+
+      expect(await store.listDoseStatus(mia.id)).toEqual([]);
+    });
+
+    it("shows only each medication's latest dose of this person, newest first", async () => {
+      const paracetamol: MedicationRef = { name: 'Paracetamol', unit: 'mg' };
+      const fenistil: MedicationRef = { name: 'Fenistil', unit: 'drop' };
+      const ben = await store.addPerson({ name: 'Ben' });
+      await give({ dose: { medication: { id: ibuprofen.id }, amount: 100 }, time: '06:00' });
+      await give({ dose: { medication: { id: ibuprofen.id }, amount: 150 }, time: '08:00' });
+      await give({ dose: { medication: paracetamol }, date: '2026-11-27', time: '23:00' });
+      await give({ dose: { medication: fenistil }, time: null });
+      await give({ personId: ben.id, time: '09:00' });
+
+      const lines = await store.listDoseStatus(mia.id);
+
+      expect(lines.map((l) => [l.medication.name, l.date, l.time, l.amount])).toEqual([
+        ['Ibuprofen', '2026-11-28', '08:00', 150],
+        ['Fenistil', '2026-11-28', null, undefined],
+        ['Paracetamol', '2026-11-27', '23:00', undefined],
+      ]);
+    });
+
+    it('does not show a dose timed later than now', async () => {
+      await give({ time: '10:01' });
+
+      expect(await store.listDoseStatus(mia.id)).toEqual([]);
+    });
+
+    describe('when watched', () => {
+      beforeEach(async () => {
+        store.close();
+        store = await openIllnessLogStore(dbName, { now: () => clock, statusRefreshMs: 10 });
+      });
+
+      it('notifies watchers when a dose is added', async () => {
+        const seen: string[][] = [];
+        const subscription = store
+          .watchDoseStatus(mia.id)
+          .subscribe((lines) => seen.push(lines.map((l) => l.medication.name)));
+        await vi.waitFor(() => expect(seen.at(-1)).toEqual([]));
+
+        await give();
+        await vi.waitFor(() => expect(seen.at(-1)).toEqual(['Ibuprofen']));
+
+        subscription.unsubscribe();
+      });
+
+      it('updates the minutes since and the 24-hour window as time passes', async () => {
+        await give({ time: '09:30' });
+        const seen: (number | undefined)[][] = [];
+        const subscription = store
+          .watchDoseStatus(mia.id)
+          .subscribe((lines) => seen.push(lines.map((l) => l.elapsedMinutes)));
+        await vi.waitFor(() => expect(seen.at(-1)).toEqual([30]));
+
+        clock = new Date('2026-11-28T11:15:00');
+        await vi.waitFor(() => expect(seen.at(-1)).toEqual([105]));
+
+        clock = new Date('2026-11-29T09:31:00');
+        await vi.waitFor(() => expect(seen.at(-1)).toEqual([]));
+
+        subscription.unsubscribe();
+      });
+    });
+  });
+
   it('shows each entry with its person, medication and symptoms', async () => {
     await store.addEntry(
       entry({

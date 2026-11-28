@@ -49,9 +49,23 @@ export function localIsoDate(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/** The calendar date `days` days after `date` (both `YYYY-MM-DD`); negative goes back. */
+export function addDays(date: string, days: number): string {
+  const shifted = new Date(`${date}T00:00:00Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
+}
+
 /** The local time of `date` as `HH:mm` (ADR 0002). */
 export function localTime(date: Date): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** The local moment of a `YYYY-MM-DD` date and an `HH:mm` time (ADR 0002). */
+export function localMoment(date: string, time: string): Date {
+  const [year, month, day] = date.split('-').map(Number);
+  const [hours, minutes] = time.split(':').map(Number);
+  return new Date(year!, month! - 1, day!, hours, minutes);
 }
 
 /** Plausible body temperatures in °C; anything outside is taken for a typo. */

@@ -1,9 +1,16 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import DoseStatusCard from '../lib/components/DoseStatusCard.svelte';
   import EntryForm from '../lib/components/EntryForm.svelte';
   import { personColorCss } from '../lib/personColors';
   import { useStore } from '../lib/store/context';
-  import type { Medication, Person, Suggestions, Symptom } from '../lib/store/store';
+  import type {
+    DoseStatusLine,
+    Medication,
+    Person,
+    Suggestions,
+    Symptom,
+  } from '../lib/store/store';
 
   let { ongotosettings }: { ongotosettings: () => void } = $props();
 
@@ -19,6 +26,9 @@
   let symptoms = $state<Symptom[]>([]);
   /** The catalog items to offer for the selected person, most used first. */
   let suggestions = $state<Suggestions | undefined>();
+  /** The selected person's dose status; unset until read, so the hint doesn't flash. */
+  let doseStatus = $state<DoseStatusLine[] | undefined>();
+  let entryForm = $state<EntryForm>();
 
   const subscriptions = [
     store.watchPersons().subscribe((list) => (persons = list)),
@@ -40,14 +50,17 @@
   });
 
   $effect(() => {
+    // Never show the previous person's doses, not even until the next read.
+    doseStatus = undefined;
     if (selectedId === undefined) {
       suggestions = undefined;
       return;
     }
-    const subscription = store
-      .watchSuggestions(selectedId)
-      .subscribe((latest) => (suggestions = latest));
-    return () => subscription.unsubscribe();
+    const subscriptions = [
+      store.watchSuggestions(selectedId).subscribe((latest) => (suggestions = latest)),
+      store.watchDoseStatus(selectedId).subscribe((latest) => (doseStatus = latest)),
+    ];
+    return () => subscriptions.forEach((subscription) => subscription.unsubscribe());
   });
 
   function choose(id: string) {
@@ -82,9 +95,14 @@
     </div>
   </section>
 
+  {#if doseStatus}
+    <DoseStatusCard lines={doseStatus} onrepeat={(line) => void entryForm?.repeat(line)} />
+  {/if}
+
   <section class="card">
     <h2>Neuer Eintrag</h2>
     <EntryForm
+      bind:this={entryForm}
       personId={selectedId}
       medications={suggestions?.medications ?? medications}
       symptoms={suggestions?.symptoms ?? symptoms}

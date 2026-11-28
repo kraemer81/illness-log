@@ -1,6 +1,6 @@
 /** German formatting of values for display. */
 
-import { roundTemperature, UNIT_LABELS, type Unit } from './store/store';
+import { addDays, roundTemperature, UNIT_LABELS, type Unit } from './store/store';
 
 /**
  * The age on `today` of someone born on `birthDate` (both `YYYY-MM-DD`):
@@ -54,4 +54,20 @@ export function formatDayHeading(date: string): string {
   const [year, month, day] = date.split('-');
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   return `${WEEKDAYS[weekday]}, ${day}.${month}.${year}`;
+}
+
+/** The time since a dose, e.g. "vor 25 min", "vor 3 h 20 min", "vor 2 h". */
+export function formatElapsed(minutes: number): string {
+  if (minutes < 1) return 'gerade eben';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `vor ${rest} min`;
+  return rest === 0 ? `vor ${hours} h` : `vor ${hours} h ${rest} min`;
+}
+
+/** "heute" or "gestern" for `date` seen on `today` (both `YYYY-MM-DD`), else its day heading. */
+export function formatRelativeDay(date: string, today: string): string {
+  if (date === today) return 'heute';
+  if (date === addDays(today, -1)) return 'gestern';
+  return formatDayHeading(date);
 }

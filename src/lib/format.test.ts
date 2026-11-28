@@ -3,6 +3,8 @@ import {
   formatAge,
   formatAmount,
   formatDayHeading,
+  formatElapsed,
+  formatRelativeDay,
   formatTemperature,
   formatUnit,
   parseDecimal,
@@ -91,5 +93,32 @@ describe('formatDayHeading', () => {
     ['2027-01-01', 'Fr., 01.01.2027'],
   ])('shows %s as %s', (date, expected) => {
     expect(formatDayHeading(date)).toBe(expected);
+  });
+});
+
+describe('formatElapsed', () => {
+  it.each([
+    [0, 'gerade eben'],
+    [1, 'vor 1 min'],
+    [25, 'vor 25 min'],
+    [59, 'vor 59 min'],
+    [60, 'vor 1 h'],
+    [61, 'vor 1 h 1 min'],
+    [200, 'vor 3 h 20 min'],
+    [1440, 'vor 24 h'],
+  ])('shows %d minutes as %s', (minutes, expected) => {
+    expect(formatElapsed(minutes)).toBe(expected);
+  });
+});
+
+describe('formatRelativeDay', () => {
+  it.each([
+    ['2026-11-28', '2026-11-28', 'heute'],
+    ['2026-11-27', '2026-11-28', 'gestern'],
+    ['2026-02-28', '2026-03-01', 'gestern'],
+    ['2026-12-31', '2027-01-01', 'gestern'],
+    ['2026-11-26', '2026-11-28', 'Do., 26.11.2026'],
+  ])('shows %s on %s as %s', (date, today, expected) => {
+    expect(formatRelativeDay(date, today)).toBe(expected);
   });
 });
