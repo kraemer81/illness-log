@@ -2,7 +2,7 @@
  * Domain rules shared by the store and the backup check: the default settings,
  * the seed catalog, and what makes a value valid.
  */
-import type { Settings } from './store';
+import type { NewEntry, Settings } from './store';
 
 /**
  * A rejected store operation. The message is German and meant to be shown to
@@ -28,10 +28,79 @@ export function isIsoDate(text: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
 }
 
+/** True for a real local time written as `HH:mm` (ADR 0002). */
+export function isLocalTime(text: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(text);
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
 /** The local calendar date of `date` as `YYYY-MM-DD` (ADR 0002). */
 export function localIsoDate(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The local time of `date` as `HH:mm` (ADR 0002). */
+export function localTime(date: Date): string {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Plausible body temperatures in °C; anything outside is taken for a typo. */
+export const MIN_TEMPERATURE_C = 34;
+export const MAX_TEMPERATURE_C = 43;
+
+/** A temperature as stored: rounded to one decimal. */
+export function roundTemperature(temperatureC: number): number {
+  return Math.round(temperatureC * 10) / 10;
+}
+
+const oneDecimal = (n: number) => n.toFixed(1).replace('.', ',');
+
+/**
+ * Normalises an entry's own fields and rejects values the user has to correct
+ * (ADR 0002, 0004). `today` is the local date, `YYYY-MM-DD`. References to
+ * persons and catalog items are checked separately, as they need the database.
+ */
+export function normalizeEntry(entry: NewEntry, today: string): NewEntry {
+  if (!entry.dose && entry.symptomIds.length === 0 && entry.temperatureC === undefined) {
+    throw new ValidationError('Bitte erfasse eine Gabe, ein Symptom oder eine Temperatur.');
+  }
+  if (!isIsoDate(entry.date)) throw new ValidationError('Bitte gib ein gültiges Datum ein.');
+  if (entry.date > today) {
+    throw new ValidationError('Das Datum darf nicht in der Zukunft liegen.');
+  }
+  if (entry.time !== null && !isLocalTime(entry.time)) {
+    throw new ValidationError('Bitte gib eine gültige Uhrzeit ein.');
+  }
+  const amount = entry.dose?.amount;
+  if (amount !== undefined && !(amount > 0 && Number.isFinite(amount))) {
+    throw new ValidationError('Die Menge muss größer als 0 sein.');
+  }
+  const temperatureC =
+    entry.temperatureC === undefined ? undefined : roundTemperature(entry.temperatureC);
+  if (
+    temperatureC !== undefined &&
+    !(temperatureC >= MIN_TEMPERATURE_C && temperatureC <= MAX_TEMPERATURE_C)
+  ) {
+    throw new ValidationError(
+      `Die Temperatur muss zwischen ${oneDecimal(MIN_TEMPERATURE_C)} und ${oneDecimal(MAX_TEMPERATURE_C)} °C liegen.`,
+    );
+  }
+  const note = entry.note?.trim();
+  return {
+    personId: entry.personId,
+    date: entry.date,
+    time: entry.time,
+    ...(entry.dose && {
+      dose: {
+        medicationId: entry.dose.medicationId,
+        ...(amount !== undefined && { amount }),
+      },
+    }),
+    symptomIds: [...new Set(entry.symptomIds)],
+    ...(temperatureC !== undefined && { temperatureC }),
+    ...(note && { note }),
+  };
 }
 
 /** Longest name of a person, medication or symptom, after trimming. */

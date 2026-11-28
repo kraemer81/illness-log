@@ -188,6 +188,86 @@ button:disabled {
   outline-offset: -1px;
 }
 
+/* A labelled form field whose input carries a suffix such as a unit. */
+.suffixed {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.suffixed input {
+  flex: 1;
+  min-width: 0;
+  padding-right: calc(2 * var(--space-3) + 6ch);
+}
+
+.suffixed .suffix {
+  position: absolute;
+  right: var(--space-3);
+  color: var(--color-on-surface-variant);
+  font-size: var(--font-size-body);
+  pointer-events: none;
+}
+
+.field textarea {
+  min-height: calc(2 * var(--touch-target));
+  padding: var(--space-3);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-s);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  font: inherit;
+  font-size: var(--font-size-body);
+  resize: vertical;
+}
+
+.field textarea:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -1px;
+}
+
+/*
+ * Chips: toggle buttons in a wrapping row. A chosen chip has aria-pressed or
+ * aria-checked set to true.
+ */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+button.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--color-on-surface);
+  font-size: var(--font-size-label);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button.chip[aria-pressed='true'],
+button.chip[aria-checked='true'] {
+  border-color: transparent;
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
+}
+
+/* The colored dot that identifies a person; set its color with style:background. */
+.person-dot {
+  flex: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+}
+
 /* Secondary, explanatory text. */
 .hint {
   margin: 0 0 var(--space-3);

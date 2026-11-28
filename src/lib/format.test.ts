@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { formatAge } from './format';
+import {
+  formatAge,
+  formatAmount,
+  formatDayHeading,
+  formatTemperature,
+  formatUnit,
+  parseDecimal,
+} from './format';
+import type { Unit } from './store/store';
 
 describe('formatAge', () => {
   it.each([
@@ -14,5 +22,74 @@ describe('formatAge', () => {
     ['2020-02-29', '2027-03-01', '7 Jahre'],
   ])('is %s → %s: %s', (birthDate, today, expected) => {
     expect(formatAge(birthDate, today)).toBe(expected);
+  });
+});
+
+describe('formatUnit', () => {
+  it.each<[Unit, string]>([
+    ['mg', 'mg'],
+    ['ml', 'ml'],
+    ['spray', 'Sprühstoß'],
+    ['drop', 'Tropfen'],
+    ['piece', 'Stück'],
+  ])('shows %s as %s', (unit, expected) => {
+    expect(formatUnit(unit)).toBe(expected);
+  });
+});
+
+describe('formatAmount', () => {
+  it.each<[number, Unit, string]>([
+    [150, 'mg', '150 mg'],
+    [1000, 'mg', '1000 mg'],
+    [2.5, 'ml', '2,5 ml'],
+    [0.25, 'ml', '0,25 ml'],
+    [1, 'spray', '1 Sprühstoß'],
+    [2, 'spray', '2 Sprühstöße'],
+    [3, 'drop', '3 Tropfen'],
+    [1, 'piece', '1 Stück'],
+    [0.5, 'piece', '0,5 Stück'],
+  ])('shows %d %s as %s', (amount, unit, expected) => {
+    expect(formatAmount(amount, unit)).toBe(expected);
+  });
+});
+
+describe('formatTemperature', () => {
+  it.each([
+    [39.7, '39,7 °C'],
+    [38, '38,0 °C'],
+    [36.55, '36,6 °C'],
+  ])('shows %d as %s', (temperatureC, expected) => {
+    expect(formatTemperature(temperatureC)).toBe(expected);
+  });
+});
+
+describe('parseDecimal', () => {
+  it.each([
+    ['39,7', 39.7],
+    ['39.7', 39.7],
+    [' 40 ', 40],
+    ['2,50', 2.5],
+    ['0,25', 0.25],
+    ['', undefined],
+    ['   ', undefined],
+    ['abc', undefined],
+    ['39,7 °C', undefined],
+    ['39,7,1', undefined],
+    [',5', undefined],
+    ['-1', undefined],
+    ['1e3', undefined],
+  ])('reads %j as %d', (text, expected) => {
+    expect(parseDecimal(text)).toBe(expected);
+  });
+});
+
+describe('formatDayHeading', () => {
+  it.each([
+    ['2026-11-28', 'Sa., 28.11.2026'],
+    ['2026-11-29', 'So., 29.11.2026'],
+    ['2026-11-30', 'Mo., 30.11.2026'],
+    ['2027-01-01', 'Fr., 01.01.2027'],
+  ])('shows %s as %s', (date, expected) => {
+    expect(formatDayHeading(date)).toBe(expected);
   });
 });

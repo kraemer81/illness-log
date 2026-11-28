@@ -1,11 +1,13 @@
 import 'fake-indexeddb/auto';
-import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   openIllnessLogStore,
   PERSON_COLORS,
   ValidationError,
   type IllnessLogStore,
+  type Medication,
+  type NewEntry,
+  type Person,
   type PersonColor,
 } from './store';
 
@@ -97,6 +99,24 @@ describe('seed catalog', () => {
     expect(medication?.archived).toBe(false);
   });
 
+  it('can be watched as medications and symptoms, each sorted by name', async () => {
+    const seen: string[][][] = [];
+    const subscription = store.watchCatalog().subscribe(({ medications, symptoms }) => {
+      seen.push([medications.map((m) => m.name), symptoms.slice(0, 2).map((s) => s.name)]);
+    });
+
+    await vi.waitFor(() =>
+      expect(seen).toEqual([
+        [
+          ['Ibuprofen', 'Paracetamol'],
+          ['Ausschlag', 'Bauchweh'],
+        ],
+      ]),
+    );
+
+    subscription.unsubscribe();
+  });
+
   it('is not added again when the app is reopened', async () => {
     store.close();
 
@@ -107,26 +127,12 @@ describe('seed catalog', () => {
   });
 });
 
-/**
- * Writes `count` minimal symptom entries for `personId` straight into the
- * database. Stopgap until the store can add entries itself (issue #3).
- */
-async function seedEntries(personId: string, count: number) {
-  const raw = new Dexie(dbName);
-  await raw.open();
-  const timestamp = new Date().toISOString();
-  await raw.table('entries').bulkAdd(
-    Array.from({ length: count }, () => ({
-      id: crypto.randomUUID(),
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      personId,
-      date: '2026-11-28',
-      time: null,
-      symptomIds: [],
-    })),
-  );
-  raw.close();
+/** Logs `count` cough entries for `personId` today. */
+async function addCoughEntries(personId: string, count: number) {
+  const cough = (await store.listSymptoms()).find((s) => s.name === 'Husten')!;
+  for (let i = 0; i < count; i++) {
+    await store.addEntry({ personId, date: '2026-11-28', time: null, symptomIds: [cough.id] });
+  }
 }
 
 describe('persons', () => {
@@ -301,8 +307,8 @@ describe('persons', () => {
   it('deletes a person together with all of their entries', async () => {
     const mia = await store.addPerson({ name: 'Mia' });
     const ben = await store.addPerson({ name: 'Ben' });
-    await seedEntries(mia.id, 2);
-    await seedEntries(ben.id, 1);
+    await addCoughEntries(mia.id, 2);
+    await addCoughEntries(ben.id, 1);
     expect(await store.countEntries(mia.id)).toBe(2);
 
     await store.deletePerson(mia.id);
@@ -321,6 +327,226 @@ describe('persons', () => {
     await vi.waitFor(() => expect(seen).toEqual([[]]));
     await store.addPerson({ name: 'Mia' });
     await vi.waitFor(() => expect(seen).toEqual([[], ['Mia']]));
+
+    subscription.unsubscribe();
+  });
+});
+
+describe('entries', () => {
+  /** The store's clock; tests move it forward explicitly. */
+  let clock: Date;
+  let mia: Person;
+  let ibuprofen: Medication;
+  let symptomIds: Record<string, string>;
+
+  beforeEach(async () => {
+    clock = new Date('2026-11-28T10:00:00');
+    store.close();
+    store = await openIllnessLogStore(dbName, { now: () => clock });
+    mia = await store.addPerson({ name: 'Mia' });
+    ibuprofen = (await store.listMedications()).find((m) => m.name === 'Ibuprofen')!;
+    symptomIds = Object.fromEntries((await store.listSymptoms()).map((s) => [s.name, s.id]));
+  });
+
+  /** A valid entry for Mia, today at 09:30, with `fields` on top. */
+  function entry(fields: Partial<NewEntry> = {}): NewEntry {
+    return { personId: mia.id, date: '2026-11-28', time: '09:30', symptomIds: [], ...fields };
+  }
+
+  it('stores a dose, symptoms, a temperature and a note, with a UUID and timestamps', async () => {
+    const saved = await store.addEntry(
+      entry({
+        dose: { medicationId: ibuprofen.id, amount: 150 },
+        symptomIds: [symptomIds.Fieber!, symptomIds.Bauchweh!],
+        temperatureC: 39.7,
+        note: 'trinkt wenig',
+      }),
+    );
+
+    expect(saved.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(saved.createdAt).toBe(clock.toISOString());
+    expect(saved.updatedAt).toBe(clock.toISOString());
+    const [day] = await store.listHistory();
+    expect(day?.entries[0]).toMatchObject({
+      id: saved.id,
+      personId: mia.id,
+      date: '2026-11-28',
+      time: '09:30',
+      dose: { medicationId: ibuprofen.id, amount: 150 },
+      symptomIds: [symptomIds.Fieber, symptomIds.Bauchweh],
+      temperatureC: 39.7,
+      note: 'trinkt wenig',
+    });
+  });
+
+  it('lists days newest first, untimed entries first, then by time descending', async () => {
+    /** Adds an entry with `note` as its label, one minute after the previous one. */
+    async function add(date: string, time: string | null, note: string) {
+      clock = new Date(clock.getTime() + 60_000);
+      await store.addEntry(entry({ date, time, symptomIds: [symptomIds.Husten!], note }));
+    }
+    await add('2026-11-27', '08:00', 'Fr 08:00');
+    await add('2026-11-28', '07:15', 'Sa 07:15');
+    await add('2026-11-28', null, 'Sa ganztags, älter');
+    await add('2026-11-26', null, 'Do ganztags');
+    await add('2026-11-28', '09:30', 'Sa 09:30, älter');
+    await add('2026-11-28', '09:30', 'Sa 09:30, neuer');
+    await add('2026-11-28', null, 'Sa ganztags, neuer');
+    await add('2026-11-27', '21:45', 'Fr 21:45');
+
+    const history = await store.listHistory();
+
+    expect(history.map((day) => [day.date, day.entries.map((e) => e.note)])).toEqual([
+      [
+        '2026-11-28',
+        ['Sa ganztags, neuer', 'Sa ganztags, älter', 'Sa 09:30, neuer', 'Sa 09:30, älter', 'Sa 07:15'],
+      ],
+      ['2026-11-27', ['Fr 21:45', 'Fr 08:00']],
+      ['2026-11-26', ['Do ganztags']],
+    ]);
+  });
+
+  it('rejects an entry without a dose, a symptom and a temperature, even with a note', async () => {
+    await expect(store.addEntry(entry({ note: 'schläft viel' }))).rejects.toThrow(
+      new ValidationError('Bitte erfasse eine Gabe, ein Symptom oder eine Temperatur.'),
+    );
+    expect(await store.listHistory()).toEqual([]);
+  });
+
+  /** A symptom-only entry with `fields` on top, so only those fields decide. */
+  function cough(fields: Partial<NewEntry> = {}): NewEntry {
+    return entry({ symptomIds: [symptomIds.Husten!], ...fields });
+  }
+
+  it('accepts a date up to today but rejects a date after today', async () => {
+    await store.addEntry(cough({ date: '2026-11-28', time: '23:59' }));
+
+    await expect(store.addEntry(cough({ date: '2026-11-29', time: '00:00' }))).rejects.toThrow(
+      new ValidationError('Das Datum darf nicht in der Zukunft liegen.'),
+    );
+    expect((await store.listHistory()).map((day) => day.date)).toEqual(['2026-11-28']);
+  });
+
+  it.each(['', '28.11.2026', '2026-02-30', '2026-11-28T09:30'])(
+    'rejects the date %j',
+    async (date) => {
+      await expect(store.addEntry(cough({ date }))).rejects.toThrow(
+        new ValidationError('Bitte gib ein gültiges Datum ein.'),
+      );
+    },
+  );
+
+  it('stores an untimed entry with the time null', async () => {
+    await store.addEntry(cough({ time: null }));
+
+    const [day] = await store.listHistory();
+    expect(day?.entries[0]?.time).toBeNull();
+  });
+
+  it.each(['', '9:30', '24:00', '12:60', '09:30:00'])('rejects the time %j', async (time) => {
+    await expect(store.addEntry(cough({ time }))).rejects.toThrow(
+      new ValidationError('Bitte gib eine gültige Uhrzeit ein.'),
+    );
+  });
+
+  it('stores a temperature alone, rounded to one decimal, without adding the symptom Fieber', async () => {
+    await store.addEntry(entry({ temperatureC: 38.66 }));
+
+    const [day] = await store.listHistory();
+    expect(day?.entries[0]).toMatchObject({ temperatureC: 38.7, symptomIds: [] });
+  });
+
+  it.each([34, 43])('accepts the temperature %d °C', async (temperatureC) => {
+    await store.addEntry(entry({ temperatureC }));
+
+    const [day] = await store.listHistory();
+    expect(day?.entries[0]?.temperatureC).toBe(temperatureC);
+  });
+
+  it.each([33.9, 43.1, 397, Number.NaN])('rejects the temperature %d °C', async (temperatureC) => {
+    await expect(store.addEntry(entry({ temperatureC }))).rejects.toThrow(
+      new ValidationError('Die Temperatur muss zwischen 34,0 und 43,0 °C liegen.'),
+    );
+  });
+
+  it('stores a dose without an amount', async () => {
+    await store.addEntry(entry({ dose: { medicationId: ibuprofen.id } }));
+
+    const [day] = await store.listHistory();
+    expect(day?.entries[0]?.dose).toEqual({ medicationId: ibuprofen.id });
+  });
+
+  it.each([0, -5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects the amount %d',
+    async (amount) => {
+      await expect(
+        store.addEntry(entry({ dose: { medicationId: ibuprofen.id, amount } })),
+      ).rejects.toThrow(new ValidationError('Die Menge muss größer als 0 sein.'));
+    },
+  );
+
+  it('stores each symptom only once', async () => {
+    const { Husten, Fieber } = symptomIds;
+    await store.addEntry(entry({ symptomIds: [Husten!, Fieber!, Husten!] }));
+
+    const [day] = await store.listHistory();
+    expect(day?.entries[0]?.symptomIds).toEqual([Husten, Fieber]);
+  });
+
+  it('trims the note and leaves out a blank one', async () => {
+    await store.addEntry(cough({ time: '08:00', note: '  wird stärker ' }));
+    await store.addEntry(cough({ time: '09:00', note: '   ' }));
+
+    const [day] = await store.listHistory();
+    expect(day?.entries.map((e) => e.note)).toEqual([undefined, 'wird stärker']);
+    expect(day?.entries[0]).not.toHaveProperty('note');
+  });
+
+  it('rejects an entry for a person that was deleted meanwhile', async () => {
+    await store.deletePerson(mia.id);
+
+    await expect(store.addEntry(cough())).rejects.toThrow(
+      new ValidationError('Diese Person gibt es nicht mehr.'),
+    );
+    expect(await store.listHistory()).toEqual([]);
+  });
+
+  it('rejects a medication or symptom that is not in the catalog', async () => {
+    const unknownId = crypto.randomUUID();
+
+    await expect(store.addEntry(entry({ dose: { medicationId: unknownId } }))).rejects.toThrow(
+      new ValidationError('Dieses Medikament gibt es nicht mehr.'),
+    );
+    await expect(
+      store.addEntry(entry({ symptomIds: [symptomIds.Husten!, unknownId] })),
+    ).rejects.toThrow(new ValidationError('Ein gewähltes Symptom gibt es nicht mehr.'));
+    expect(await store.listHistory()).toEqual([]);
+  });
+
+  it('shows each entry with its person, medication and symptoms', async () => {
+    await store.addEntry(
+      entry({
+        dose: { medicationId: ibuprofen.id, amount: 150 },
+        symptomIds: [symptomIds.Fieber!, symptomIds.Bauchweh!],
+      }),
+    );
+
+    const [day] = await store.listHistory();
+    const [shown] = day!.entries;
+    expect([shown?.person.name, shown?.person.color]).toEqual(['Mia', mia.color]);
+    expect([shown?.medication?.name, shown?.medication?.unit]).toEqual(['Ibuprofen', 'mg']);
+    expect(shown?.symptoms.map((s) => s.name)).toEqual(['Fieber', 'Bauchweh']);
+  });
+
+  it('notifies watchers of the history when an entry is added', async () => {
+    const seen: number[] = [];
+    const subscription = store.watchHistory().subscribe((days) => {
+      seen.push(days.flatMap((day) => day.entries).length);
+    });
+
+    await vi.waitFor(() => expect(seen).toEqual([0]));
+    await store.addEntry(cough());
+    await vi.waitFor(() => expect(seen).toEqual([0, 1]));
 
     subscription.unsubscribe();
   });

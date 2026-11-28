@@ -80,7 +80,7 @@
           />
         {:else}
           <div class="person">
-            <span class="dot" style:background={personColorCss(person.color)}></span>
+            <span class="person-dot" style:background={personColorCss(person.color)}></span>
             <span class="name">{person.name}</span>
             {#if person.birthDate}
               <span class="age">{formatAge(person.birthDate, today)}</span>
@@ -157,12 +157,8 @@
     gap: var(--space-2);
   }
 
-  .dot {
-    flex: none;
+  .person-dot {
     align-self: center;
-    width: 16px;
-    height: 16px;
-    border-radius: var(--radius-full);
   }
 
   .name {
