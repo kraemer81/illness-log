@@ -5,9 +5,13 @@
   import {
     localIsoDate,
     localTime,
+    nameKey,
+    UNITS,
     type Medication,
+    type MedicationRef,
     type NewEntry,
     type Symptom,
+    type Unit,
   } from '../store/store';
   import DateInput from './DateInput.svelte';
 
@@ -15,14 +19,17 @@
     personId,
     medications,
     symptoms,
+    lastAmount,
     onsubmit,
   }: {
     /** The person the entry is for; unset while none is selected. */
     personId: string | undefined;
-    /** The medications to offer, sorted by name; archived ones are left out by the caller. */
+    /** The medications to offer, most used first; archived ones are left out by the caller. */
     medications: Medication[];
-    /** The symptoms to offer, sorted by name; archived ones are left out by the caller. */
+    /** The symptoms to offer, most used first; archived ones are left out by the caller. */
     symptoms: Symptom[];
+    /** The amount to pre-fill when a medication is chosen for a person. */
+    lastAmount: (personId: string, medicationId: string) => Promise<number | undefined>;
     /** Persists the entry; a rejected ValidationError is shown in the form. */
     onsubmit: (entry: NewEntry) => Promise<unknown>;
   } = $props();
@@ -30,11 +37,19 @@
   /** How many medication and symptom chips are shown before searching or "weitere…". */
   const CHIP_COUNT = 6;
 
+  /** An existing medication, chosen by id. */
   let medicationId = $state<string | undefined>();
+  /** A medication typed in the search that is not in the catalog yet, with its unit. */
+  let newMedication = $state<{ name: string; unit?: Unit } | undefined>();
   let medicationQuery = $state('');
   let amountText = $state('');
-  /** In the order they were chosen. */
+  /** Whether the amount was typed rather than pre-filled; a typed amount is never replaced. */
+  let amountTyped = false;
+  /** Existing symptoms in the order they were chosen. */
   let symptomIds = $state<string[]>([]);
+  /** Symptoms typed in the search that are not in the catalog yet. */
+  let newSymptoms = $state<string[]>([]);
+  let symptomQuery = $state('');
   let showAllSymptoms = $state(false);
   let temperatureText = $state('');
   let note = $state('');
@@ -58,20 +73,72 @@
   const uid = $props.id();
 
   const medication = $derived(medications.find((m) => m.id === medicationId));
+  /** The unit of the chosen medication, existing or new. */
+  const unit = $derived(medication?.unit ?? newMedication?.unit);
+
+  /** Items whose name contains `query`, regardless of case. */
+  function matching<T extends { name: string }>(items: T[], query: string): T[] {
+    const key = nameKey(query.trim());
+    return items.filter((item) => nameKey(item.name).includes(key));
+  }
+
+  /** The item named exactly `query`, regardless of case. */
+  function named<T extends { name: string }>(items: T[], query: string): T | undefined {
+    const key = nameKey(query.trim());
+    return items.find((item) => nameKey(item.name) === key);
+  }
 
   const shownMedications = $derived.by(() => {
-    const query = medicationQuery.trim().toLocaleLowerCase('de');
-    const list = query
-      ? medications.filter((m) => m.name.toLocaleLowerCase('de').includes(query))
+    const list = medicationQuery.trim()
+      ? matching(medications, medicationQuery)
       : medications.slice(0, CHIP_COUNT);
     return medication && !list.includes(medication) ? [medication, ...list] : list;
   });
 
-  const shownSymptoms = $derived.by(() => {
-    if (showAllSymptoms) return symptoms;
-    const first = symptoms.slice(0, CHIP_COUNT);
-    return [...first, ...symptoms.filter((s) => symptomIds.includes(s.id) && !first.includes(s))];
+  /** The typed medication name if no medication has it yet. */
+  const medicationToCreate = $derived.by(() => {
+    const name = medicationQuery.trim();
+    if (!name || named(medications, name)) return undefined;
+    return newMedication && nameKey(newMedication.name) === nameKey(name) ? undefined : name;
   });
+
+  const shownSymptoms = $derived.by(() => {
+    const list = symptomQuery.trim()
+      ? matching(symptoms, symptomQuery)
+      : showAllSymptoms
+        ? symptoms
+        : symptoms.slice(0, CHIP_COUNT);
+    return [...list, ...symptoms.filter((s) => symptomIds.includes(s.id) && !list.includes(s))];
+  });
+
+  /** The typed symptom name if no symptom has it yet. */
+  const symptomToCreate = $derived.by(() => {
+    const name = symptomQuery.trim();
+    if (!name || named(symptoms, name)) return undefined;
+    return newSymptoms.some((other) => nameKey(other) === nameKey(name)) ? undefined : name;
+  });
+
+  // Pre-fills the amount this person got last time, again whenever the person
+  // or medication changes, unless an amount was typed.
+  $effect(() => {
+    if (personId === undefined || medicationId === undefined) return;
+    let current = true;
+    lastAmount(personId, medicationId).then(
+      (amount) => {
+        if (current && !amountTyped) amountText = amount === undefined ? '' : formatAmount(amount);
+      },
+      // Without a pre-fill the amount is simply typed.
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  });
+
+  /** An amount as typed: decimal comma, every decimal kept. */
+  function formatAmount(amount: number): string {
+    return String(amount).replace('.', ',');
+  }
 
   async function openNote() {
     showNote = true;
@@ -79,15 +146,76 @@
     noteField?.focus();
   }
 
+  function clearAmount() {
+    amountText = '';
+    amountTyped = false;
+  }
+
   function toggleMedication(id: string) {
     medicationId = medicationId === id ? undefined : id;
-    amountText = '';
+    newMedication = undefined;
+    medicationQuery = '';
+    clearAmount();
+  }
+
+  function createMedication(name: string) {
+    medicationId = undefined;
+    newMedication = { name };
+    medicationQuery = '';
+    clearAmount();
+  }
+
+  function removeNewMedication() {
+    newMedication = undefined;
+    clearAmount();
   }
 
   function toggleSymptom(id: string) {
     symptomIds = symptomIds.includes(id)
       ? symptomIds.filter((other) => other !== id)
       : [...symptomIds, id];
+    symptomQuery = '';
+  }
+
+  function createSymptom(name: string) {
+    newSymptoms = [...newSymptoms, name];
+    symptomQuery = '';
+  }
+
+  function removeNewSymptom(name: string) {
+    newSymptoms = newSymptoms.filter((other) => other !== name);
+  }
+
+  /** Enter in the medication search picks the only or exact match, else offers to create. */
+  function onMedicationKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const match = named(medications, medicationQuery) ?? onlyMatch(medications, medicationQuery);
+    if (match) {
+      if (match.id !== medicationId) toggleMedication(match.id);
+      else medicationQuery = '';
+    } else if (medicationToCreate) {
+      createMedication(medicationToCreate);
+    }
+  }
+
+  /** Enter in the symptom search picks the only or exact match, else creates it. */
+  function onSymptomKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const match = named(symptoms, symptomQuery) ?? onlyMatch(symptoms, symptomQuery);
+    if (match) {
+      if (!symptomIds.includes(match.id)) toggleSymptom(match.id);
+      else symptomQuery = '';
+    } else if (symptomToCreate) {
+      createSymptom(symptomToCreate);
+    }
+  }
+
+  function onlyMatch<T extends { name: string }>(items: T[], query: string): T | undefined {
+    if (!query.trim()) return undefined;
+    const found = matching(items, query);
+    return found.length === 1 ? found[0] : undefined;
   }
 
   /** Switches from "Jetzt" to an editable date and time, starting at the current moment. */
@@ -110,9 +238,12 @@
 
   function reset() {
     medicationId = undefined;
+    newMedication = undefined;
     medicationQuery = '';
-    amountText = '';
+    clearAmount();
     symptomIds = [];
+    newSymptoms = [];
+    symptomQuery = '';
     showAllSymptoms = false;
     temperatureText = '';
     note = '';
@@ -120,14 +251,30 @@
     resetTime();
   }
 
-  /** The entry the form describes, or a German message why it can't be built. */
-  function buildEntry(): NewEntry | string {
-    if (personId === undefined) return 'Bitte wähle zuerst eine Person aus.';
+  /** The dose the form describes, or a German message why it can't be built. */
+  function buildDose(): NewEntry['dose'] | string {
+    if (!medication && !newMedication) return undefined;
     let amount: number | undefined;
-    if (medication && amountText.trim() !== '') {
+    if (amountText.trim() !== '') {
       amount = parseDecimal(amountText);
       if (amount === undefined) return 'Bitte gib die Menge als Zahl ein, z. B. 2,5.';
     }
+    let ref: MedicationRef;
+    if (medication) {
+      ref = { id: medication.id };
+    } else {
+      const { name, unit } = newMedication!;
+      if (!unit) return `Bitte wähle eine Einheit für „${name}“.`;
+      ref = { name, unit };
+    }
+    return { medication: ref, ...(amount !== undefined && { amount }) };
+  }
+
+  /** The entry the form describes, or a German message why it can't be built. */
+  function buildEntry(): NewEntry | string {
+    if (personId === undefined) return 'Bitte wähle zuerst eine Person aus.';
+    const dose = buildDose();
+    if (typeof dose === 'string') return dose;
     let temperatureC: number | undefined;
     if (temperatureText.trim() !== '') {
       temperatureC = parseDecimal(temperatureText);
@@ -138,10 +285,8 @@
       personId,
       date: timeMode === 'now' ? localIsoDate(moment) : date,
       time: untimed ? null : timeMode === 'now' ? localTime(moment) : time,
-      ...(medication && {
-        dose: { medicationId: medication.id, ...(amount !== undefined && { amount }) },
-      }),
-      symptomIds,
+      ...(dose && { dose }),
+      symptoms: [...symptomIds.map((id) => ({ id })), ...newSymptoms.map((name) => ({ name }))],
       ...(temperatureC !== undefined && { temperatureC }),
       note,
     };
@@ -174,46 +319,93 @@
 <form onsubmit={submit}>
   <div class="field">
     <span id="{uid}-medication">Medikament</span>
-    {#if medications.length > CHIP_COUNT}
-      <input
-        type="search"
-        bind:value={medicationQuery}
-        placeholder="Medikament suchen"
-        aria-labelledby="{uid}-medication"
-        autocomplete="off"
-      />
-    {/if}
-    {#if shownMedications.length > 0}
-      <div class="chips" role="group" aria-labelledby="{uid}-medication">
-        {#each shownMedications as item (item.id)}
+    <input
+      type="search"
+      bind:value={medicationQuery}
+      onkeydown={onMedicationKeydown}
+      placeholder="Suchen oder neu anlegen"
+      aria-labelledby="{uid}-medication"
+      autocomplete="off"
+      enterkeyhint="done"
+    />
+    <div class="chips" role="group" aria-labelledby="{uid}-medication">
+      {#if newMedication}
+        <button type="button" class="chip" aria-pressed="true" onclick={removeNewMedication}>
+          {newMedication.name} (neu)
+        </button>
+      {/if}
+      {#each shownMedications as item (item.id)}
+        <button
+          type="button"
+          class="chip"
+          aria-pressed={item.id === medicationId}
+          onclick={() => toggleMedication(item.id)}
+        >
+          {item.name}
+        </button>
+      {/each}
+      {#if medicationToCreate}
+        {@const name = medicationToCreate}
+        <button type="button" class="chip" onclick={() => createMedication(name)}>
+          + „{name}“ anlegen
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if newMedication}
+    <div class="field">
+      <span id="{uid}-unit">Einheit für „{newMedication.name}“</span>
+      <div class="chips" role="radiogroup" aria-labelledby="{uid}-unit">
+        {#each UNITS as option (option)}
           <button
             type="button"
             class="chip"
-            aria-pressed={item.id === medicationId}
-            onclick={() => toggleMedication(item.id)}
+            role="radio"
+            aria-checked={newMedication.unit === option}
+            onclick={() => (newMedication = { ...newMedication!, unit: option })}
           >
-            {item.name}
+            {formatUnit(option)}
           </button>
         {/each}
       </div>
-    {:else}
-      <p class="hint">Kein passendes Medikament gefunden.</p>
-    {/if}
-  </div>
+    </div>
+  {/if}
 
-  {#if medication}
+  {#if medication || newMedication}
     <label class="field">
       <span>Menge (optional)</span>
       <span class="suffixed">
-        <input bind:value={amountText} inputmode="decimal" autocomplete="off" />
-        <span class="suffix">{formatUnit(medication.unit)}</span>
+        <input
+          bind:value={amountText}
+          oninput={() => (amountTyped = true)}
+          inputmode="decimal"
+          autocomplete="off"
+        />
+        {#if unit}
+          <span class="suffix">{formatUnit(unit)}</span>
+        {/if}
       </span>
     </label>
   {/if}
 
   <div class="field">
     <span id="{uid}-symptoms">Symptome</span>
+    <input
+      type="search"
+      bind:value={symptomQuery}
+      onkeydown={onSymptomKeydown}
+      placeholder="Suchen oder neu anlegen"
+      aria-labelledby="{uid}-symptoms"
+      autocomplete="off"
+      enterkeyhint="done"
+    />
     <div class="chips" role="group" aria-labelledby="{uid}-symptoms">
+      {#each newSymptoms as name (name)}
+        <button type="button" class="chip" aria-pressed="true" onclick={() => removeNewSymptom(name)}>
+          {name} (neu)
+        </button>
+      {/each}
       {#each shownSymptoms as item (item.id)}
         <button
           type="button"
@@ -224,14 +416,19 @@
           {item.name}
         </button>
       {/each}
-      {#if symptoms.length > CHIP_COUNT}
+      {#if symptomToCreate}
+        {@const name = symptomToCreate}
+        <button type="button" class="chip" onclick={() => createSymptom(name)}>
+          + „{name}“ anlegen
+        </button>
+      {/if}
+      {#if !symptomQuery.trim() && symptoms.length > CHIP_COUNT}
         <button type="button" class="text" onclick={() => (showAllSymptoms = !showAllSymptoms)}>
           {showAllSymptoms ? 'weniger' : 'weitere…'}
         </button>
       {/if}
     </div>
   </div>
-
   <label class="field">
     <span>Temperatur (optional)</span>
     <span class="suffixed">

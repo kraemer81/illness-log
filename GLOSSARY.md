@@ -44,8 +44,18 @@ _UI:_ Temperatur.
 
 ### Catalog
 
-All medications and symptoms. Typing an unknown name while logging creates a catalog item. Items can be renamed, archived, merged and deleted (ADR 0003). A fresh install is seeded with Ibuprofen and Paracetamol (both mg, no minimum interval) and twelve common symptoms.
+All medications and symptoms. Typing an unknown name while logging creates a catalog item; a name that matches an existing item of the same kind regardless of case reuses it, and for a medication the typed unit must match. Items can be renamed, archived, merged and deleted (ADR 0003). A fresh install is seeded with Ibuprofen and Paracetamol (both mg, no minimum interval) and twelve common symptoms.
 _UI:_ Katalog.
+
+### Suggestion
+
+A catalog item offered as a chip when logging for a person. Suggestions are the non-archived items, the ones used most by that person first (medications by number of doses, symptoms by number of entries), then by name. The first few are shown; the rest are reached by search or "weitere…".
+_UI:_ Vorschlag.
+
+### Last amount
+
+The amount of a person's most recent dose of a medication, pre-filled when that medication is chosen for that person. It is never taken from another person, and nothing is pre-filled if that dose had no amount. This is not a dose suggestion (ADR 0005): it only repeats what was logged.
+_UI:_ Menge (vorbefüllt).
 
 ### Archived
 

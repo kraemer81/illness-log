@@ -3,7 +3,7 @@
   import EntryForm from '../lib/components/EntryForm.svelte';
   import { personColorCss } from '../lib/personColors';
   import { useStore } from '../lib/store/context';
-  import type { Medication, Person, Symptom } from '../lib/store/store';
+  import type { Medication, Person, Suggestions, Symptom } from '../lib/store/store';
 
   let { ongotosettings }: { ongotosettings: () => void } = $props();
 
@@ -14,8 +14,11 @@
   let lastPersonId = $state<string | undefined>();
   /** The person chosen on this tab since it was opened. */
   let chosenId = $state<string | undefined>();
+  /** The catalog without archived items, offered while no person is selected. */
   let medications = $state<Medication[]>([]);
   let symptoms = $state<Symptom[]>([]);
+  /** The catalog items to offer for the selected person, most used first. */
+  let suggestions = $state<Suggestions | undefined>();
 
   const subscriptions = [
     store.watchPersons().subscribe((list) => (persons = list)),
@@ -34,6 +37,17 @@
     if (chosenId && ids.has(chosenId)) return chosenId;
     if (lastPersonId && ids.has(lastPersonId)) return lastPersonId;
     return persons.length === 1 ? persons[0]!.id : undefined;
+  });
+
+  $effect(() => {
+    if (selectedId === undefined) {
+      suggestions = undefined;
+      return;
+    }
+    const subscription = store
+      .watchSuggestions(selectedId)
+      .subscribe((latest) => (suggestions = latest));
+    return () => subscription.unsubscribe();
   });
 
   function choose(id: string) {
@@ -70,7 +84,13 @@
 
   <section class="card">
     <h2>Neuer Eintrag</h2>
-    <EntryForm personId={selectedId} {medications} {symptoms} onsubmit={store.addEntry} />
+    <EntryForm
+      personId={selectedId}
+      medications={suggestions?.medications ?? medications}
+      symptoms={suggestions?.symptoms ?? symptoms}
+      lastAmount={store.lastAmount}
+      onsubmit={store.addEntry}
+    />
   </section>
 {/if}
 

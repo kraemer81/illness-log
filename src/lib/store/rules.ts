@@ -2,7 +2,7 @@
  * Domain rules shared by the store and the backup check: the default settings,
  * the seed catalog, and what makes a value valid.
  */
-import type { NewEntry, Settings } from './store';
+import type { MedicationRef, NewEntry, Settings, SymptomRef } from './store';
 
 /**
  * A rejected store operation. The message is German and meant to be shown to
@@ -20,6 +20,15 @@ export type ThemePreference = (typeof THEME_PREFERENCES)[number];
 export const UNITS = ['mg', 'ml', 'spray', 'drop', 'piece'] as const;
 
 export type Unit = (typeof UNITS)[number];
+
+/** The German names of the units, in singular and plural. */
+export const UNIT_LABELS: Record<Unit, { one: string; other: string }> = {
+  mg: { one: 'mg', other: 'mg' },
+  ml: { one: 'ml', other: 'ml' },
+  spray: { one: 'Sprühstoß', other: 'Sprühstöße' },
+  drop: { one: 'Tropfen', other: 'Tropfen' },
+  piece: { one: 'Stück', other: 'Stück' },
+};
 
 /** True for a real calendar date written as `YYYY-MM-DD`. */
 export function isIsoDate(text: string): boolean {
@@ -62,7 +71,7 @@ const oneDecimal = (n: number) => n.toFixed(1).replace('.', ',');
  * persons and catalog items are checked separately, as they need the database.
  */
 export function normalizeEntry(entry: NewEntry, today: string): NewEntry {
-  if (!entry.dose && entry.symptomIds.length === 0 && entry.temperatureC === undefined) {
+  if (!entry.dose && entry.symptoms.length === 0 && entry.temperatureC === undefined) {
     throw new ValidationError('Bitte erfasse eine Gabe, ein Symptom oder eine Temperatur.');
   }
   if (!isIsoDate(entry.date)) throw new ValidationError('Bitte gib ein gültiges Datum ein.');
@@ -93,14 +102,35 @@ export function normalizeEntry(entry: NewEntry, today: string): NewEntry {
     time: entry.time,
     ...(entry.dose && {
       dose: {
-        medicationId: entry.dose.medicationId,
+        medication: normalizeMedicationRef(entry.dose.medication),
         ...(amount !== undefined && { amount }),
       },
     }),
-    symptomIds: [...new Set(entry.symptomIds)],
+    symptoms: entry.symptoms.map(normalizeSymptomRef),
     ...(temperatureC !== undefined && { temperatureC }),
     ...(note && { note }),
   };
+}
+
+function normalizeMedicationRef(ref: MedicationRef): MedicationRef {
+  if ('id' in ref) return { id: ref.id };
+  if (!UNITS.includes(ref.unit)) {
+    throw new ValidationError('Bitte wähle eine Einheit für das neue Medikament.');
+  }
+  return { name: validName(ref.name), unit: ref.unit };
+}
+
+function normalizeSymptomRef(ref: SymptomRef): SymptomRef {
+  if ('id' in ref) return { id: ref.id };
+  return { name: validName(ref.name) };
+}
+
+/** The trimmed name of a new catalog item; uniqueness is up to the store. */
+function validName(name: string): string {
+  const trimmed = name.trim();
+  const error = nameError(trimmed);
+  if (error) throw new ValidationError(error);
+  return trimmed;
 }
 
 /** Longest name of a person, medication or symptom, after trimming. */

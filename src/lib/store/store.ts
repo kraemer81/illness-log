@@ -9,6 +9,7 @@ import {
   PERSON_COLORS,
   SEED_MEDICATIONS,
   SEED_SYMPTOMS,
+  UNIT_LABELS,
   ValidationError,
   type PersonColor,
   type ThemePreference,
@@ -19,9 +20,11 @@ export {
   ValidationError,
   localIsoDate,
   localTime,
+  nameKey,
   PERSON_COLORS,
   roundTemperature,
   THEME_PREFERENCES,
+  UNIT_LABELS,
   UNITS,
   type PersonColor,
   type ThemePreference,
@@ -104,11 +107,31 @@ export interface Catalog {
   symptoms: Symptom[];
 }
 
-/** An entry to add: the editable fields of an entry. */
-export type NewEntry = Pick<
-  Entry,
-  'personId' | 'date' | 'time' | 'dose' | 'symptomIds' | 'temperatureC' | 'note'
->;
+/** A medication chosen for an entry: an existing one by id, or a new one by name and unit. */
+export type MedicationRef = { id: string } | { name: string; unit: Unit };
+
+/** A symptom chosen for an entry: an existing one by id, or a new one by name. */
+export type SymptomRef = { id: string } | { name: string };
+
+/**
+ * An entry to add: the editable fields of an entry, with catalog items
+ * referenced by id or, if new, by name. New names are added to the catalog
+ * together with the entry (ADR 0003).
+ */
+export interface NewEntry extends Pick<Entry, 'personId' | 'date' | 'time' | 'temperatureC' | 'note'> {
+  dose?: { medication: MedicationRef; amount?: number };
+  symptoms: SymptomRef[];
+}
+
+/**
+ * The catalog items to offer when logging for one person: non-archived ones,
+ * the most used by that person first (medications by number of doses,
+ * symptoms by number of entries), then by name.
+ */
+export interface Suggestions {
+  medications: Medication[];
+  symptoms: Symptom[];
+}
 
 /** An entry together with the person and catalog items it references, for display. */
 export interface HistoryEntry extends Entry {
@@ -212,6 +235,16 @@ export interface IllnessLogStore {
   listSymptoms(): Promise<Symptom[]>;
   /** Emits the catalog and again after every change. */
   watchCatalog(): Observable<Catalog>;
+  /** The catalog items to offer when logging for this person. */
+  listSuggestions(personId: string): Promise<Suggestions>;
+  /** Emits the suggestions like `listSuggestions` and again after every change. */
+  watchSuggestions(personId: string): Observable<Suggestions>;
+  /**
+   * The amount of this person's latest dose of this medication (by date, then
+   * time with an untimed dose at the start of its day, then creation), or
+   * `undefined` if there is none or it had no amount. Never from another person.
+   */
+  lastAmount(personId: string, medicationId: string): Promise<number | undefined>;
   /** Validates and stores a new entry; rejects with a German `ValidationError`. */
   addEntry(entry: NewEntry): Promise<Entry>;
   /**
@@ -319,20 +352,49 @@ export async function openIllnessLogStore(
   }
 
   /**
-   * Rejects an entry whose person, medication or symptoms no longer exist.
-   * Must run inside a transaction that includes those tables.
+   * The id of the referenced medication. A new name reuses the medication of
+   * that name regardless of case, else it is added. A reused medication must
+   * have the typed unit, so an amount never changes its meaning. Must run
+   * inside a transaction that includes the medications table.
    */
-  async function checkReferences(entry: NewEntry): Promise<void> {
-    if (!(await db.persons.get(entry.personId))) {
-      throw new ValidationError('Diese Person gibt es nicht mehr.');
+  async function resolveMedication(ref: MedicationRef): Promise<string> {
+    if ('id' in ref) {
+      if (!(await db.medications.get(ref.id))) {
+        throw new ValidationError('Dieses Medikament gibt es nicht mehr.');
+      }
+      return ref.id;
     }
-    if (entry.dose && !(await db.medications.get(entry.dose.medicationId))) {
-      throw new ValidationError('Dieses Medikament gibt es nicht mehr.');
+    const key = nameKey(ref.name);
+    const existing = await db.medications.filter((m) => nameKey(m.name) === key).first();
+    if (existing && existing.unit !== ref.unit) {
+      throw new ValidationError(
+        `„${existing.name}“ gibt es schon mit der Einheit ${UNIT_LABELS[existing.unit].one}.`,
+      );
     }
-    const symptoms = await db.symptoms.bulkGet(entry.symptomIds);
-    if (symptoms.includes(undefined)) {
-      throw new ValidationError('Ein gewähltes Symptom gibt es nicht mehr.');
+    if (existing) return existing.id;
+    const row: Medication = { ...newMeta(now()), name: ref.name, unit: ref.unit, archived: false };
+    await db.medications.add(row);
+    return row.id;
+  }
+
+  /**
+   * The id of the referenced symptom. A new name reuses the symptom of that
+   * name regardless of case, else it is added. Must run inside a transaction
+   * that includes the symptoms table.
+   */
+  async function resolveSymptom(ref: SymptomRef): Promise<string> {
+    if ('id' in ref) {
+      if (!(await db.symptoms.get(ref.id))) {
+        throw new ValidationError('Ein gewähltes Symptom gibt es nicht mehr.');
+      }
+      return ref.id;
     }
+    const key = nameKey(ref.name);
+    const existing = await db.symptoms.filter((s) => nameKey(s.name) === key).first();
+    if (existing) return existing.id;
+    const row: Symptom = { ...newMeta(now()), name: ref.name, archived: false };
+    await db.symptoms.add(row);
+    return row.id;
   }
 
   /** The first palette color no person uses, else the first color. */
@@ -351,6 +413,28 @@ export async function openIllnessLogStore(
 
   async function readSymptoms(): Promise<Symptom[]> {
     return (await db.symptoms.toArray()).sort(byName);
+  }
+
+  async function readSuggestions(personId: string): Promise<Suggestions> {
+    return db.transaction('r', [db.medications, db.symptoms, db.entries], async () => {
+      const [entries, medications, symptoms] = await Promise.all([
+        db.entries.where('personId').equals(personId).toArray(),
+        db.medications.toArray(),
+        db.symptoms.toArray(),
+      ]);
+      const uses = new Map<string, number>();
+      for (const entry of entries) {
+        for (const id of [entry.dose?.medicationId, ...entry.symptomIds]) {
+          if (id !== undefined) uses.set(id, (uses.get(id) ?? 0) + 1);
+        }
+      }
+      const byUse = (a: Medication | Symptom, b: Medication | Symptom) =>
+        (uses.get(b.id) ?? 0) - (uses.get(a.id) ?? 0) || byName(a, b);
+      return {
+        medications: medications.filter((m) => !m.archived).sort(byUse),
+        symptoms: symptoms.filter((s) => !s.archived).sort(byUse),
+      };
+    });
   }
 
   async function readHistory(): Promise<HistoryDay[]> {
@@ -452,11 +536,49 @@ export async function openIllnessLogStore(
       });
     },
 
+    listSuggestions: readSuggestions,
+
+    watchSuggestions(personId) {
+      return watch('Vorschläge', () => readSuggestions(personId));
+    },
+
+    async lastAmount(personId, medicationId) {
+      const doses = await db.entries
+        .where('personId')
+        .equals(personId)
+        .filter((e) => e.dose?.medicationId === medicationId)
+        .toArray();
+      /** Sorts like the dose's moment, untimed at the start of its day, then creation. */
+      const sortKey = (e: Entry) => `${e.date}T${e.time ?? '00:00'}|${e.createdAt}`;
+      const latest = doses.reduce<Entry | undefined>(
+        (found, e) => (found && sortKey(found) >= sortKey(e) ? found : e),
+        undefined,
+      );
+      return latest?.dose?.amount;
+    },
+
     async addEntry(entry) {
       const valid = normalizeEntry(entry, localIsoDate(now()));
       return db.transaction('rw', [db.persons, db.medications, db.symptoms, db.entries], async () => {
-        await checkReferences(valid);
-        const row: Entry = { ...newMeta(now()), ...valid };
+        // Anything thrown below aborts the transaction, so a failed entry
+        // leaves no new catalog items behind.
+        if (!(await db.persons.get(valid.personId))) {
+          throw new ValidationError('Diese Person gibt es nicht mehr.');
+        }
+        const { dose, symptoms, ...fields } = valid;
+        const symptomIds: string[] = [];
+        for (const ref of symptoms) symptomIds.push(await resolveSymptom(ref));
+        const row: Entry = {
+          ...newMeta(now()),
+          ...fields,
+          ...(dose && {
+            dose: {
+              medicationId: await resolveMedication(dose.medication),
+              ...(dose.amount !== undefined && { amount: dose.amount }),
+            },
+          }),
+          symptomIds: [...new Set(symptomIds)],
+        };
         await db.entries.add(row);
         return row;
       });

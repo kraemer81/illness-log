@@ -6,6 +6,7 @@ import {
   ValidationError,
   type IllnessLogStore,
   type Medication,
+  type MedicationRef,
   type NewEntry,
   type Person,
   type PersonColor,
@@ -131,7 +132,7 @@ describe('seed catalog', () => {
 async function addCoughEntries(personId: string, count: number) {
   const cough = (await store.listSymptoms()).find((s) => s.name === 'Husten')!;
   for (let i = 0; i < count; i++) {
-    await store.addEntry({ personId, date: '2026-11-28', time: null, symptomIds: [cough.id] });
+    await store.addEntry({ personId, date: '2026-11-28', time: null, symptoms: [{ id: cough.id }] });
   }
 }
 
@@ -348,16 +349,21 @@ describe('entries', () => {
     symptomIds = Object.fromEntries((await store.listSymptoms()).map((s) => [s.name, s.id]));
   });
 
+  /** A reference to the seeded symptom `name`. */
+  function symptom(name: string): { id: string } {
+    return { id: symptomIds[name]! };
+  }
+
   /** A valid entry for Mia, today at 09:30, with `fields` on top. */
   function entry(fields: Partial<NewEntry> = {}): NewEntry {
-    return { personId: mia.id, date: '2026-11-28', time: '09:30', symptomIds: [], ...fields };
+    return { personId: mia.id, date: '2026-11-28', time: '09:30', symptoms: [], ...fields };
   }
 
   it('stores a dose, symptoms, a temperature and a note, with a UUID and timestamps', async () => {
     const saved = await store.addEntry(
       entry({
-        dose: { medicationId: ibuprofen.id, amount: 150 },
-        symptomIds: [symptomIds.Fieber!, symptomIds.Bauchweh!],
+        dose: { medication: { id: ibuprofen.id }, amount: 150 },
+        symptoms: [symptom('Fieber'), symptom('Bauchweh')],
         temperatureC: 39.7,
         note: 'trinkt wenig',
       }),
@@ -383,7 +389,7 @@ describe('entries', () => {
     /** Adds an entry with `note` as its label, one minute after the previous one. */
     async function add(date: string, time: string | null, note: string) {
       clock = new Date(clock.getTime() + 60_000);
-      await store.addEntry(entry({ date, time, symptomIds: [symptomIds.Husten!], note }));
+      await store.addEntry(entry({ date, time, symptoms: [symptom('Husten')], note }));
     }
     await add('2026-11-27', '08:00', 'Fr 08:00');
     await add('2026-11-28', '07:15', 'Sa 07:15');
@@ -415,7 +421,7 @@ describe('entries', () => {
 
   /** A symptom-only entry with `fields` on top, so only those fields decide. */
   function cough(fields: Partial<NewEntry> = {}): NewEntry {
-    return entry({ symptomIds: [symptomIds.Husten!], ...fields });
+    return entry({ symptoms: [symptom('Husten')], ...fields });
   }
 
   it('accepts a date up to today but rejects a date after today', async () => {
@@ -470,7 +476,7 @@ describe('entries', () => {
   });
 
   it('stores a dose without an amount', async () => {
-    await store.addEntry(entry({ dose: { medicationId: ibuprofen.id } }));
+    await store.addEntry(entry({ dose: { medication: { id: ibuprofen.id } } }));
 
     const [day] = await store.listHistory();
     expect(day?.entries[0]?.dose).toEqual({ medicationId: ibuprofen.id });
@@ -480,14 +486,16 @@ describe('entries', () => {
     'rejects the amount %d',
     async (amount) => {
       await expect(
-        store.addEntry(entry({ dose: { medicationId: ibuprofen.id, amount } })),
+        store.addEntry(entry({ dose: { medication: { id: ibuprofen.id }, amount } })),
       ).rejects.toThrow(new ValidationError('Die Menge muss größer als 0 sein.'));
     },
   );
 
   it('stores each symptom only once', async () => {
     const { Husten, Fieber } = symptomIds;
-    await store.addEntry(entry({ symptomIds: [Husten!, Fieber!, Husten!] }));
+    await store.addEntry(
+      entry({ symptoms: [symptom('Husten'), symptom('Fieber'), symptom('Husten')] }),
+    );
 
     const [day] = await store.listHistory();
     expect(day?.entries[0]?.symptomIds).toEqual([Husten, Fieber]);
@@ -514,20 +522,267 @@ describe('entries', () => {
   it('rejects a medication or symptom that is not in the catalog', async () => {
     const unknownId = crypto.randomUUID();
 
-    await expect(store.addEntry(entry({ dose: { medicationId: unknownId } }))).rejects.toThrow(
+    await expect(store.addEntry(entry({ dose: { medication: { id: unknownId } } }))).rejects.toThrow(
       new ValidationError('Dieses Medikament gibt es nicht mehr.'),
     );
     await expect(
-      store.addEntry(entry({ symptomIds: [symptomIds.Husten!, unknownId] })),
+      store.addEntry(entry({ symptoms: [symptom('Husten'), { id: unknownId }] })),
     ).rejects.toThrow(new ValidationError('Ein gewähltes Symptom gibt es nicht mehr.'));
     expect(await store.listHistory()).toEqual([]);
+  });
+
+  it('adds a new medication typed by name to the catalog together with the entry', async () => {
+    const saved = await store.addEntry(
+      entry({ dose: { medication: { name: ' Fenistil ', unit: 'drop' }, amount: 10 } }),
+    );
+
+    const fenistil = (await store.listMedications()).find((m) => m.name === 'Fenistil');
+    expect(fenistil).toMatchObject({
+      unit: 'drop',
+      archived: false,
+      createdAt: clock.toISOString(),
+      updatedAt: clock.toISOString(),
+    });
+    expect(fenistil?.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(fenistil).not.toHaveProperty('minIntervalHours');
+    expect(saved.dose).toEqual({ medicationId: fenistil?.id, amount: 10 });
+  });
+
+  it('adds new symptoms typed by name to the catalog together with the entry', async () => {
+    const saved = await store.addEntry(
+      entry({ symptoms: [symptom('Husten'), { name: 'Juckreiz ' }, { name: 'Heiserkeit' }] }),
+    );
+
+    const added = (await store.listSymptoms()).filter((s) => !(s.name in symptomIds));
+    expect(added.map((s) => [s.name, s.archived, s.createdAt])).toEqual([
+      ['Heiserkeit', false, clock.toISOString()],
+      ['Juckreiz', false, clock.toISOString()],
+    ]);
+    const idOf = (name: string) => added.find((s) => s.name === name)?.id;
+    expect(saved.symptomIds).toEqual([symptomIds.Husten, idOf('Juckreiz'), idOf('Heiserkeit')]);
+  });
+
+  it('reuses a medication whose name matches a typed name regardless of case', async () => {
+    const saved = await store.addEntry(
+      entry({ dose: { medication: { name: 'IBUPROFEN', unit: 'mg' }, amount: 150 } }),
+    );
+
+    expect(saved.dose).toEqual({ medicationId: ibuprofen.id, amount: 150 });
+    expect(await store.listMedications()).toEqual([
+      ibuprofen,
+      expect.objectContaining({ name: 'Paracetamol' }),
+    ]);
+  });
+
+  it('rejects a typed medication name that exists with another unit', async () => {
+    await expect(
+      store.addEntry(entry({ dose: { medication: { name: 'ibuprofen', unit: 'ml' }, amount: 5 } })),
+    ).rejects.toThrow(new ValidationError('„Ibuprofen“ gibt es schon mit der Einheit mg.'));
+    expect(await store.listHistory()).toEqual([]);
+  });
+
+  it('reuses a symptom whose name matches a typed name regardless of case, and stores it once', async () => {
+    const saved = await store.addEntry(
+      entry({
+        symptoms: [{ name: 'fieber' }, symptom('Fieber'), { name: 'Juckreiz' }, { name: 'JUCKREIZ' }],
+      }),
+    );
+
+    const symptoms = await store.listSymptoms();
+    expect(symptoms).toHaveLength(Object.keys(symptomIds).length + 1);
+    const juckreiz = symptoms.find((s) => s.name === 'Juckreiz');
+    expect(saved.symptomIds).toEqual([symptomIds.Fieber, juckreiz?.id]);
+  });
+
+  it.each([
+    ['   ', 'Bitte gib einen Namen ein.'],
+    ['x'.repeat(61), 'Der Name darf höchstens 60 Zeichen lang sein.'],
+  ])('rejects the new medication or symptom name %j', async (name, message) => {
+    await expect(
+      store.addEntry(entry({ dose: { medication: { name, unit: 'mg' } } })),
+    ).rejects.toThrow(new ValidationError(message));
+    await expect(store.addEntry(entry({ symptoms: [{ name }] }))).rejects.toThrow(
+      new ValidationError(message),
+    );
+  });
+
+  it('rejects a new medication without a valid unit', async () => {
+    const medication = { name: 'Fenistil', unit: 'Löffel' } as unknown as MedicationRef;
+
+    await expect(store.addEntry(entry({ dose: { medication } }))).rejects.toThrow(
+      new ValidationError('Bitte wähle eine Einheit für das neue Medikament.'),
+    );
+  });
+
+  describe('adds no catalog item when the entry is rejected', () => {
+    /** New names in every catalog slot of an entry, with `fields` on top. */
+    function withNewNames(fields: Partial<NewEntry>): NewEntry {
+      return entry({
+        dose: { medication: { name: 'Fenistil', unit: 'drop' } },
+        symptoms: [{ name: 'Juckreiz' }],
+        ...fields,
+      });
+    }
+
+    it.each<[string, () => Partial<NewEntry>]>([
+      ['an invalid temperature', () => ({ temperatureC: 50 })],
+      ['a deleted person', () => ({ personId: crypto.randomUUID() })],
+      [
+        'an unknown medication',
+        () => ({ dose: { medication: { id: crypto.randomUUID() } } }),
+      ],
+      [
+        'an unknown symptom',
+        () => ({ symptoms: [{ name: 'Juckreiz' }, { id: crypto.randomUUID() }] }),
+      ],
+    ])('for %s', async (_, fields) => {
+      const catalog = [await store.listMedications(), await store.listSymptoms()];
+
+      await expect(store.addEntry(withNewNames(fields()))).rejects.toThrow(ValidationError);
+
+      expect([await store.listMedications(), await store.listSymptoms()]).toEqual(catalog);
+      expect(await store.listHistory()).toEqual([]);
+    });
+  });
+
+  describe('suggestions', () => {
+    let ben: Person;
+
+    beforeEach(async () => {
+      ben = await store.addPerson({ name: 'Ben' });
+    });
+
+    /** Adds `count` entries with a dose of `medication` for `person`. */
+    async function give(person: Person, medication: MedicationRef, count: number) {
+      for (let i = 0; i < count; i++) {
+        await store.addEntry(entry({ personId: person.id, dose: { medication } }));
+      }
+    }
+
+    /** Adds `count` entries with the seeded symptoms `names` for `person`. */
+    async function report(person: Person, names: string[], count: number) {
+      for (let i = 0; i < count; i++) {
+        await store.addEntry(entry({ personId: person.id, symptoms: names.map(symptom) }));
+      }
+    }
+
+    it('order medications by the number of doses this person got, then by name', async () => {
+      await give(mia, { name: 'Paracetamol', unit: 'mg' }, 2);
+      await give(mia, { id: ibuprofen.id }, 1);
+      await give(ben, { id: ibuprofen.id }, 3);
+      await give(ben, { name: 'Amoxicillin', unit: 'ml' }, 1);
+
+      const forMia = await store.listSuggestions(mia.id);
+      const forBen = await store.listSuggestions(ben.id);
+
+      expect(forMia.medications.map((m) => m.name)).toEqual([
+        'Paracetamol',
+        'Ibuprofen',
+        'Amoxicillin',
+      ]);
+      expect(forBen.medications.map((m) => m.name)).toEqual([
+        'Ibuprofen',
+        'Amoxicillin',
+        'Paracetamol',
+      ]);
+    });
+
+    it('order symptoms by the number of entries this person had them in, then by name', async () => {
+      await report(mia, ['Husten', 'Fieber'], 1);
+      await report(mia, ['Husten'], 1);
+      await report(ben, ['Schnupfen'], 3);
+
+      const { symptoms } = await store.listSuggestions(mia.id);
+
+      expect(symptoms.map((s) => s.name)).toEqual([
+        'Husten',
+        'Fieber',
+        'Ausschlag',
+        'Bauchweh',
+        'Durchfall',
+        'Erbrechen',
+        'Halsschmerzen',
+        'Kopfschmerzen',
+        'Ohrenschmerzen',
+        'Schnupfen',
+        'Schwindel',
+        'Übelkeit',
+      ]);
+    });
+
+    it('notify watchers when an entry is added', async () => {
+      const seen: string[] = [];
+      const subscription = store.watchSuggestions(mia.id).subscribe((suggestions) => {
+        seen.push(suggestions.symptoms[0]!.name);
+      });
+
+      await vi.waitFor(() => expect(seen).toEqual(['Ausschlag']));
+      await report(mia, ['Husten'], 1);
+      await vi.waitFor(() => expect(seen).toEqual(['Ausschlag', 'Husten']));
+
+      subscription.unsubscribe();
+    });
+  });
+
+  describe('last amount', () => {
+    /** Adds a dose of Ibuprofen for Mia, one minute after the previous entry, with `fields` on top. */
+    async function give(amount: number | undefined, fields: Partial<NewEntry> = {}) {
+      clock = new Date(clock.getTime() + 60_000);
+      await store.addEntry(
+        entry({
+          dose: { medication: { id: ibuprofen.id }, ...(amount !== undefined && { amount }) },
+          ...fields,
+        }),
+      );
+    }
+
+    it('is the amount of the latest dose by date, then time', async () => {
+      await give(150, { date: '2026-11-27', time: '20:00' });
+      await give(100, { date: '2026-11-26', time: '22:00' });
+      await give(200, { date: '2026-11-27', time: '08:00' });
+
+      expect(await store.lastAmount(mia.id, ibuprofen.id)).toBe(150);
+    });
+
+    it('takes an untimed dose as given at the start of its day', async () => {
+      await give(150, { date: '2026-11-27', time: '00:01' });
+      await give(100, { date: '2026-11-27', time: null });
+
+      expect(await store.lastAmount(mia.id, ibuprofen.id)).toBe(150);
+    });
+
+    it('takes the most recently logged dose when date and time are equal', async () => {
+      await give(150, { time: '00:00' });
+      await give(100, { time: null });
+      expect(await store.lastAmount(mia.id, ibuprofen.id)).toBe(100);
+
+      await give(250, { time: '09:30' });
+      await give(200, { time: '09:30' });
+      expect(await store.lastAmount(mia.id, ibuprofen.id)).toBe(200);
+    });
+
+    it('is nothing if the latest dose had no amount', async () => {
+      await give(150, { time: '08:00' });
+      await give(undefined, { time: '09:00' });
+
+      expect(await store.lastAmount(mia.id, ibuprofen.id)).toBeUndefined();
+    });
+
+    it('only looks at doses of that medication for that person', async () => {
+      const ben = await store.addPerson({ name: 'Ben' });
+      await give(150, { personId: ben.id });
+      await give(500, { dose: { medication: { name: 'Paracetamol', unit: 'mg' }, amount: 500 } });
+
+      expect(await store.lastAmount(mia.id, ibuprofen.id)).toBeUndefined();
+      expect(await store.lastAmount(ben.id, ibuprofen.id)).toBe(150);
+    });
   });
 
   it('shows each entry with its person, medication and symptoms', async () => {
     await store.addEntry(
       entry({
-        dose: { medicationId: ibuprofen.id, amount: 150 },
-        symptomIds: [symptomIds.Fieber!, symptomIds.Bauchweh!],
+        dose: { medication: { id: ibuprofen.id }, amount: 150 },
+        symptoms: [symptom('Fieber'), symptom('Bauchweh')],
       }),
     );
 

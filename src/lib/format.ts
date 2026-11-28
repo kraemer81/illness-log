@@ -1,6 +1,6 @@
 /** German formatting of values for display. */
 
-import { roundTemperature, type Unit } from './store/store';
+import { roundTemperature, UNIT_LABELS, type Unit } from './store/store';
 
 /**
  * The age on `today` of someone born on `birthDate` (both `YYYY-MM-DD`):
@@ -15,14 +15,6 @@ export function formatAge(birthDate: string, today: string): string {
   if (months >= 1) return months === 1 ? '1 Monat' : `${months} Monate`;
   return 'unter 1 Monat';
 }
-
-const UNIT_LABELS: Record<Unit, { one: string; other: string }> = {
-  mg: { one: 'mg', other: 'mg' },
-  ml: { one: 'ml', other: 'ml' },
-  spray: { one: 'Sprühstoß', other: 'Sprühstöße' },
-  drop: { one: 'Tropfen', other: 'Tropfen' },
-  piece: { one: 'Stück', other: 'Stück' },
-};
 
 /** The German name of a unit, e.g. as the suffix of an amount field. */
 export function formatUnit(unit: Unit): string {
