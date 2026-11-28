@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { errorMessage } from '../errorMessage';
   import { formatUnit, parseDecimal } from '../format';
   import {
@@ -38,6 +38,9 @@
   let showAllSymptoms = $state(false);
   let temperatureText = $state('');
   let note = $state('');
+  /** The note field is folded away behind "Notiz hinzufügen" until needed. */
+  let showNote = $state(false);
+  let noteField = $state<HTMLTextAreaElement>();
   /** 'now' takes the moment of saving; 'custom' takes `date` and `time`. */
   let timeMode = $state<'now' | 'custom'>('now');
   let date = $state('');
@@ -69,6 +72,12 @@
     const first = symptoms.slice(0, CHIP_COUNT);
     return [...first, ...symptoms.filter((s) => symptomIds.includes(s.id) && !first.includes(s))];
   });
+
+  async function openNote() {
+    showNote = true;
+    await tick();
+    noteField?.focus();
+  }
 
   function toggleMedication(id: string) {
     medicationId = medicationId === id ? undefined : id;
@@ -107,6 +116,7 @@
     showAllSymptoms = false;
     temperatureText = '';
     note = '';
+    showNote = false;
     resetTime();
   }
 
@@ -164,13 +174,15 @@
 <form onsubmit={submit}>
   <div class="field">
     <span id="{uid}-medication">Medikament</span>
-    <input
-      type="search"
-      bind:value={medicationQuery}
-      placeholder="Medikament suchen"
-      aria-labelledby="{uid}-medication"
-      autocomplete="off"
-    />
+    {#if medications.length > CHIP_COUNT}
+      <input
+        type="search"
+        bind:value={medicationQuery}
+        placeholder="Medikament suchen"
+        aria-labelledby="{uid}-medication"
+        autocomplete="off"
+      />
+    {/if}
     {#if shownMedications.length > 0}
       <div class="chips" role="group" aria-labelledby="{uid}-medication">
         {#each shownMedications as item (item.id)}
@@ -228,10 +240,16 @@
     </span>
   </label>
 
-  <label class="field">
-    <span>Notiz (optional)</span>
-    <textarea bind:value={note} rows="2"></textarea>
-  </label>
+  {#if showNote}
+    <label class="field">
+      <span>Notiz (optional)</span>
+      <textarea bind:this={noteField} bind:value={note} rows="2"></textarea>
+    </label>
+  {:else}
+    <button type="button" class="text add-note" onclick={() => void openNote()}>
+      + Notiz hinzufügen
+    </button>
+  {/if}
 
   <div class="field">
     <span>Zeitpunkt</span>
@@ -277,6 +295,12 @@
 
   .chips {
     margin-top: var(--space-1);
+  }
+
+  /* Left-aligned with the fields above despite the text button's padding. */
+  .add-note {
+    align-self: flex-start;
+    margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2)) calc(-1 * var(--space-3));
   }
 
   .time-row {
