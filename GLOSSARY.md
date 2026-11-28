@@ -29,7 +29,7 @@ _UI:_ mg, ml, Sprühstoß, Tropfen, Stück.
 
 ### Minimum interval
 
-Optional number of hours a user may set on a medication. It is only used to show the earliest next dose; nothing is ever blocked or warned about (ADR 0005). Never pre-filled by the app.
+Optional number of hours a user may set on a medication in Einstellungen: more than 0, at most 72, decimals allowed. It is only used to show the earliest next dose; nothing is ever blocked or warned about (ADR 0005). Never pre-filled by the app.
 _UI:_ Mindestabstand.
 
 ### Symptom
@@ -74,7 +74,7 @@ _UI:_ ohne Uhrzeit, ganztags.
 
 ### Dose status
 
-On the Erfassen tab, per selected person: for each medication the latest dose within the last 24 hours (untimed doses: dated today or yesterday), with the elapsed time and, if a minimum interval is set and the dose is timed, the earliest next dose. "Erneut geben" pre-fills the entry form with that dose's medication, amount and symptoms, given now; it never saves.
+On the Erfassen tab, per selected person: for each medication the latest dose within the last 24 hours (untimed doses: dated today or yesterday), with the elapsed time and, if a minimum interval is set and the dose is timed, the earliest next dose (dose time plus minimum interval) while it still lies in the future. "Erneut geben" pre-fills the entry form with that dose's medication, amount and symptoms, given now; it never saves.
 _UI:_ zuletzt gegeben, frühestens ab, Erneut geben.
 
 ### Overview

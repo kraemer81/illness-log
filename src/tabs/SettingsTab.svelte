@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import MedicationsCard from '../lib/components/MedicationsCard.svelte';
   import PersonsCard from '../lib/components/PersonsCard.svelte';
   import { useStore } from '../lib/store/context';
   import { THEME_PREFERENCES, type ThemePreference } from '../lib/store/store';
@@ -27,6 +28,8 @@
 <h1>Einstellungen</h1>
 
 <PersonsCard />
+
+<MedicationsCard />
 
 <section class="card">
   <h2 id="theme-heading">Design</h2>

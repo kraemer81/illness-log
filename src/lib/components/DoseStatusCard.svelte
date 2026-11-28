@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatAmount, formatElapsed, formatRelativeDay } from '../format';
+  import { formatAmount, formatEarliestNext, formatElapsed, formatRelativeDay } from '../format';
   import { localIsoDate, type DoseStatusLine } from '../store/store';
 
   let {
@@ -44,6 +44,9 @@
               {/if}
             </div>
             <div class="given">{given(line)}</div>
+            {#if line.earliestNext}
+              <div class="next">{formatEarliestNext(line.earliestNext, today)}</div>
+            {/if}
           </div>
           {#if !line.medication.archived}
             <button type="button" class="tonal" onclick={() => onrepeat(line)}>Erneut geben</button>
@@ -91,6 +94,13 @@
   .given {
     color: var(--color-on-surface-variant);
     font-size: var(--font-size-label);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .next {
+    color: var(--color-primary);
+    font-size: var(--font-size-label);
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
 

@@ -3,7 +3,9 @@ import {
   formatAge,
   formatAmount,
   formatDayHeading,
+  formatEarliestNext,
   formatElapsed,
+  formatHours,
   formatRelativeDay,
   formatTemperature,
   formatUnit,
@@ -120,5 +122,28 @@ describe('formatRelativeDay', () => {
     ['2026-11-26', '2026-11-28', 'Do., 26.11.2026'],
   ])('shows %s on %s as %s', (date, today, expected) => {
     expect(formatRelativeDay(date, today)).toBe(expected);
+  });
+});
+
+describe('formatEarliestNext', () => {
+  it.each([
+    ['2026-11-28', '18:30', '2026-11-28', 'frühestens ab 18:30'],
+    ['2026-11-29', '02:30', '2026-11-28', 'frühestens ab morgen 02:30'],
+    ['2027-01-01', '00:00', '2026-12-31', 'frühestens ab morgen 00:00'],
+    ['2026-11-30', '08:00', '2026-11-28', 'frühestens ab Mo., 30.11.2026 08:00'],
+    ['2026-12-01', '22:15', '2026-11-28', 'frühestens ab Di., 01.12.2026 22:15'],
+  ])('shows %s %s on %s as %s', (date, time, today, expected) => {
+    expect(formatEarliestNext({ date, time }, today)).toBe(expected);
+  });
+});
+
+describe('formatHours', () => {
+  it.each([
+    [6, '6 h'],
+    [4.5, '4,5 h'],
+    [0.25, '0,25 h'],
+    [72, '72 h'],
+  ])('shows %d as %s', (hours, expected) => {
+    expect(formatHours(hours)).toBe(expected);
   });
 });

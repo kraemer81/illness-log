@@ -1,6 +1,12 @@
 /** German formatting of values for display. */
 
-import { addDays, roundTemperature, UNIT_LABELS, type Unit } from './store/store';
+import {
+  addDays,
+  roundTemperature,
+  UNIT_LABELS,
+  type LocalDateTime,
+  type Unit,
+} from './store/store';
 
 /**
  * The age on `today` of someone born on `birthDate` (both `YYYY-MM-DD`):
@@ -70,4 +76,19 @@ export function formatRelativeDay(date: string, today: string): string {
   if (date === today) return 'heute';
   if (date === addDays(today, -1)) return 'gestern';
   return formatDayHeading(date);
+}
+
+/**
+ * When the next dose is possible, seen on `today`, e.g. "frühestens ab 18:30",
+ * "frühestens ab morgen 02:30", "frühestens ab Mo., 30.11.2026 08:00".
+ */
+export function formatEarliestNext(next: LocalDateTime, today: string): string {
+  if (next.date === today) return `frühestens ab ${next.time}`;
+  if (next.date === addDays(today, 1)) return `frühestens ab morgen ${next.time}`;
+  return `frühestens ab ${formatDayHeading(next.date)} ${next.time}`;
+}
+
+/** A number of hours with a decimal comma, e.g. "6 h", "4,5 h". */
+export function formatHours(hours: number): string {
+  return `${formatDecimal(hours)} h`;
 }

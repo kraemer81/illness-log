@@ -150,6 +150,21 @@ function validName(name: string): string {
   return trimmed;
 }
 
+/** Longest minimum interval of a medication, in hours. */
+export const MAX_MIN_INTERVAL_HOURS = 72;
+
+/**
+ * Why a minimum interval in hours can't be used, as a German message, or
+ * `undefined` if it is valid. The upper bound only catches typos; it is no
+ * medical limit (ADR 0005).
+ */
+export function minIntervalError(hours: number): string | undefined {
+  if (!(hours > 0 && hours <= MAX_MIN_INTERVAL_HOURS)) {
+    return `Der Mindestabstand muss größer als 0 und höchstens ${MAX_MIN_INTERVAL_HOURS} Stunden sein.`;
+  }
+  return undefined;
+}
+
 /** Longest name of a person, medication or symptom, after trimming. */
 export const MAX_NAME_LENGTH = 60;
 

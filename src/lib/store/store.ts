@@ -11,6 +11,8 @@ import {
   isIsoDate,
   localIsoDate,
   localMoment,
+  localTime,
+  minIntervalError,
   nameError,
   nameKey,
   normalizeEntry,
@@ -158,6 +160,14 @@ export interface HistoryDay {
   entries: HistoryEntry[];
 }
 
+/** A local calendar date and time (ADR 0002). */
+export interface LocalDateTime {
+  /** `YYYY-MM-DD`. */
+  date: string;
+  /** `HH:mm`. */
+  time: string;
+}
+
 /**
  * One medication in a person's dose status: its latest recent dose. Recent is
  * a timed dose within the 24 hours before now, or an untimed dose dated today
@@ -177,6 +187,12 @@ export interface DoseStatusLine {
   symptomIds: string[];
   /** Whole minutes since a timed dose; unset for an untimed one. */
   elapsedMinutes?: number;
+  /**
+   * When the next dose is possible: the timed dose plus the medication's
+   * minimum interval, rounded up to the full minute. Only set while that
+   * moment lies in the future; never for an untimed dose (ADR 0005).
+   */
+  earliestNext?: LocalDateTime;
 }
 
 interface SettingRow {
@@ -267,6 +283,12 @@ export interface IllnessLogStore {
   listSymptoms(): Promise<Symptom[]>;
   /** Emits the catalog and again after every change. */
   watchCatalog(): Observable<Catalog>;
+  /**
+   * Sets the medication's minimum interval in hours (> 0, at most 72, decimals
+   * allowed), or removes it when `hours` is `undefined`. Rejects with a German
+   * `ValidationError`.
+   */
+  setMinInterval(medicationId: string, hours: number | undefined): Promise<void>;
   /** The catalog items to offer when logging for this person. */
   listSuggestions(personId: string): Promise<Suggestions>;
   /** Emits the suggestions like `listSuggestions` and again after every change. */
@@ -323,6 +345,7 @@ function byHistoryOrder(a: Entry, b: Entry): number {
 const doseOrderKey = (e: Entry) => `${e.date}T${e.time ?? '00:00'}|${e.createdAt}`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
 /**
@@ -343,6 +366,15 @@ function doseStatus({ entries, medicationById }: RecentDoses, moment: Date): Dos
     e.time === null
       ? e.date === today || e.date === yesterday
       : elapsedMs(e) >= 0 && elapsedMs(e) <= DAY_MS;
+  /** The timed dose plus the minimum interval, if set and still ahead of `moment`. */
+  const earliestNext = (e: Entry, medication: Medication) => {
+    if (e.time === null || medication.minIntervalHours === undefined) return undefined;
+    const givenMs = localMoment(e.date, e.time).getTime();
+    const nextMs = givenMs + Math.round(medication.minIntervalHours * HOUR_MS);
+    const next = new Date(Math.ceil(nextMs / MINUTE_MS) * MINUTE_MS);
+    if (next <= moment) return undefined;
+    return { date: localIsoDate(next), time: localTime(next) } satisfies LocalDateTime;
+  };
   const latest = new Map<string, Entry>();
   for (const e of entries.filter(isRecent)) {
     const found = latest.get(e.dose!.medicationId);
@@ -350,15 +382,20 @@ function doseStatus({ entries, medicationById }: RecentDoses, moment: Date): Dos
   }
   return [...latest.values()]
     .sort((a, b) => doseOrderKey(b).localeCompare(doseOrderKey(a)))
-    .map((e) => ({
-      entryId: e.id,
-      medication: medicationById.get(e.dose!.medicationId)!,
-      ...(e.dose!.amount !== undefined && { amount: e.dose!.amount }),
-      date: e.date,
-      time: e.time,
-      symptomIds: e.symptomIds,
-      ...(e.time !== null && { elapsedMinutes: Math.floor(elapsedMs(e) / MINUTE_MS) }),
-    }));
+    .map((e) => {
+      const medication = medicationById.get(e.dose!.medicationId)!;
+      const next = earliestNext(e, medication);
+      return {
+        entryId: e.id,
+        medication,
+        ...(e.dose!.amount !== undefined && { amount: e.dose!.amount }),
+        date: e.date,
+        time: e.time,
+        symptomIds: e.symptomIds,
+        ...(e.time !== null && { elapsedMinutes: Math.floor(elapsedMs(e) / MINUTE_MS) }),
+        ...(next && { earliestNext: next }),
+      };
+    });
 }
 
 /**
@@ -684,6 +721,21 @@ export async function openIllnessLogStore(
       return watch('Katalog', async () => {
         const [medications, symptoms] = await Promise.all([readMedications(), readSymptoms()]);
         return { medications, symptoms };
+      });
+    },
+
+    async setMinInterval(medicationId, hours) {
+      const error = hours === undefined ? undefined : minIntervalError(hours);
+      if (error) throw new ValidationError(error);
+      await db.transaction('rw', db.medications, async () => {
+        const current = await db.medications.get(medicationId);
+        if (!current) throw new ValidationError('Dieses Medikament gibt es nicht mehr.');
+        const { minIntervalHours: _, ...unchanged } = current;
+        await db.medications.put({
+          ...unchanged,
+          updatedAt: now().toISOString(),
+          ...(hours !== undefined && { minIntervalHours: hours }),
+        });
       });
     },
 

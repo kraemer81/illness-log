@@ -128,6 +128,77 @@ describe('seed catalog', () => {
   });
 });
 
+describe('minimum interval', () => {
+  let ibuprofen: Medication;
+
+  beforeEach(async () => {
+    ibuprofen = (await store.listMedications()).find((m) => m.name === 'Ibuprofen')!;
+  });
+
+  async function minIntervalOfIbuprofen(): Promise<number | undefined> {
+    return (await store.listMedications()).find((m) => m.id === ibuprofen.id)!.minIntervalHours;
+  }
+
+  it('can be set in hours, decimals included, and refreshes updatedAt', async () => {
+    const clock = new Date('2026-11-28T10:00:00');
+    store.close();
+    store = await openIllnessLogStore(dbName, { now: () => clock });
+
+    await store.setMinInterval(ibuprofen.id, 6);
+    expect(await minIntervalOfIbuprofen()).toBe(6);
+
+    await store.setMinInterval(ibuprofen.id, 4.5);
+    const changed = (await store.listMedications()).find((m) => m.id === ibuprofen.id);
+    expect(changed).toMatchObject({ minIntervalHours: 4.5, updatedAt: clock.toISOString() });
+    expect(changed?.createdAt).toBe(ibuprofen.createdAt);
+  });
+
+  it('accepts up to 72 hours', async () => {
+    await store.setMinInterval(ibuprofen.id, 72);
+
+    expect(await minIntervalOfIbuprofen()).toBe(72);
+  });
+
+  it.each([0, -1, 72.5, Number.NaN, Number.POSITIVE_INFINITY])('rejects %d hours', async (hours) => {
+    await store.setMinInterval(ibuprofen.id, 6);
+
+    await expect(store.setMinInterval(ibuprofen.id, hours)).rejects.toThrow(
+      new ValidationError('Der Mindestabstand muss größer als 0 und höchstens 72 Stunden sein.'),
+    );
+    expect(await minIntervalOfIbuprofen()).toBe(6);
+  });
+
+  it('is removed when cleared', async () => {
+    await store.setMinInterval(ibuprofen.id, 6);
+
+    await store.setMinInterval(ibuprofen.id, undefined);
+
+    const medication = (await store.listMedications()).find((m) => m.id === ibuprofen.id);
+    expect(medication).not.toHaveProperty('minIntervalHours');
+  });
+
+  it('rejects a medication that was deleted meanwhile', async () => {
+    await expect(store.setMinInterval('gone', 6)).rejects.toThrow(
+      new ValidationError('Dieses Medikament gibt es nicht mehr.'),
+    );
+  });
+
+  it('notifies watchers of the catalog', async () => {
+    const seen: (number | undefined)[] = [];
+    const subscription = store
+      .watchCatalog()
+      .subscribe(({ medications }) =>
+        seen.push(medications.find((m) => m.id === ibuprofen.id)?.minIntervalHours),
+      );
+    await vi.waitFor(() => expect(seen).toEqual([undefined]));
+
+    await store.setMinInterval(ibuprofen.id, 8);
+
+    await vi.waitFor(() => expect(seen.at(-1)).toBe(8));
+    subscription.unsubscribe();
+  });
+});
+
 /** Logs `count` cough entries for `personId` today. */
 async function addCoughEntries(personId: string, count: number) {
   const cough = (await store.listSymptoms()).find((s) => s.name === 'Husten')!;
@@ -871,6 +942,90 @@ describe('entries', () => {
       clock = new Date('2026-11-28T09:59:00');
 
       expect(await store.listDoseStatus(mia.id)).toEqual([]);
+    });
+
+    describe('earliest next dose', () => {
+      it('is the dose time plus the minimum interval, as local date and time', async () => {
+        await store.setMinInterval(ibuprofen.id, 6);
+        await give({ time: '08:15' });
+
+        const [line] = await store.listDoseStatus(mia.id);
+
+        expect(line?.earliestNext).toEqual({ date: '2026-11-28', time: '14:15' });
+      });
+
+      it('can fall on a later day and takes decimal hours', async () => {
+        await store.setMinInterval(ibuprofen.id, 30.5);
+        await give({ date: '2026-11-27', time: '22:00' });
+
+        const [line] = await store.listDoseStatus(mia.id);
+
+        expect(line?.earliestNext).toEqual({ date: '2026-11-29', time: '04:30' });
+      });
+
+      it('rounds up to the next full minute', async () => {
+        await store.setMinInterval(ibuprofen.id, 0.17);
+        await give({ time: '09:50' });
+
+        const [line] = await store.listDoseStatus(mia.id);
+
+        expect(line?.earliestNext).toEqual({ date: '2026-11-28', time: '10:01' });
+      });
+
+      it('is only shown while it lies in the future', async () => {
+        await store.setMinInterval(ibuprofen.id, 4);
+        await give({ time: '06:30' });
+
+        clock = new Date('2026-11-28T10:29:00');
+        expect((await store.listDoseStatus(mia.id))[0]?.earliestNext).toEqual({
+          date: '2026-11-28',
+          time: '10:30',
+        });
+
+        clock = new Date('2026-11-28T10:30:00');
+        const [line] = await store.listDoseStatus(mia.id);
+        expect(line?.time).toBe('06:30');
+        expect(line).not.toHaveProperty('earliestNext');
+      });
+
+      it('is not shown without a minimum interval', async () => {
+        await give({ time: '09:00' });
+
+        const [line] = await store.listDoseStatus(mia.id);
+
+        expect(line).not.toHaveProperty('earliestNext');
+      });
+
+      it('is never shown for an untimed dose', async () => {
+        await store.setMinInterval(ibuprofen.id, 6);
+        await give({ time: null });
+
+        const [line] = await store.listDoseStatus(mia.id);
+
+        expect(line?.time).toBeNull();
+        expect(line).not.toHaveProperty('earliestNext');
+      });
+
+      it('follows a changed or cleared minimum interval', async () => {
+        await store.setMinInterval(ibuprofen.id, 6);
+        await give({ time: '08:00' });
+
+        await store.setMinInterval(ibuprofen.id, 8);
+        expect((await store.listDoseStatus(mia.id))[0]?.earliestNext?.time).toBe('16:00');
+
+        await store.setMinInterval(ibuprofen.id, undefined);
+        expect((await store.listDoseStatus(mia.id))[0]).not.toHaveProperty('earliestNext');
+      });
+
+      it('does not stop a dose from being saved before it', async () => {
+        await store.setMinInterval(ibuprofen.id, 6);
+        await give({ time: '08:00' });
+
+        await give({ time: '09:00' });
+
+        const [line] = await store.listDoseStatus(mia.id);
+        expect(line).toMatchObject({ time: '09:00', earliestNext: { time: '15:00' } });
+      });
     });
 
     describe('when watched', () => {
