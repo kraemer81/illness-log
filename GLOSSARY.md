@@ -9,7 +9,7 @@ _UI:_ Person. _Avoid:_ patient, profile, user.
 
 ### Entry
 
-One logged observation for one person on a date with an optional time. It holds at least one of: a dose, one or more symptoms, a temperature. A note is optional and never enough on its own. There are no time spans; a symptom lasting several days is logged as separate entries (ADR 0004).
+One logged observation for one person on a date with an optional time, never later than now. It holds at least one of: a dose, one or more symptoms, a temperature. A note is optional and never enough on its own. There are no time spans; a symptom lasting several days is logged as separate entries (ADR 0004).
 _UI:_ Eintrag. _Avoid:_ event, record, log item.
 
 ### Dose

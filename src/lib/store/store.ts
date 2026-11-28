@@ -721,7 +721,7 @@ export async function openIllnessLogStore(
     },
 
     async addEntry(entry) {
-      const valid = normalizeEntry(entry, localIsoDate(now()));
+      const valid = normalizeEntry(entry, now());
       return db.transaction('rw', [db.persons, db.medications, db.symptoms, db.entries], async () => {
         // Anything thrown below aborts the transaction, so a failed entry
         // leaves no new catalog items behind.

@@ -425,12 +425,24 @@ describe('entries', () => {
   }
 
   it('accepts a date up to today but rejects a date after today', async () => {
-    await store.addEntry(cough({ date: '2026-11-28', time: '23:59' }));
+    await store.addEntry(cough({ date: '2026-11-28', time: null }));
 
-    await expect(store.addEntry(cough({ date: '2026-11-29', time: '00:00' }))).rejects.toThrow(
+    await expect(store.addEntry(cough({ date: '2026-11-29', time: null }))).rejects.toThrow(
       new ValidationError('Das Datum darf nicht in der Zukunft liegen.'),
     );
     expect((await store.listHistory()).map((day) => day.date)).toEqual(['2026-11-28']);
+  });
+
+  it('accepts a time up to now but rejects a time later than now', async () => {
+    clock = new Date('2026-11-28T10:00:59');
+    await store.addEntry(cough({ time: '10:00' }));
+
+    await expect(store.addEntry(cough({ time: '10:01' }))).rejects.toThrow(
+      new ValidationError('Der Zeitpunkt darf nicht in der Zukunft liegen.'),
+    );
+    expect((await store.listHistory()).flatMap((day) => day.entries.map((e) => e.time))).toEqual([
+      '10:00',
+    ]);
   });
 
   it.each(['', '28.11.2026', '2026-02-30', '2026-11-28T09:30'])(
@@ -853,8 +865,10 @@ describe('entries', () => {
       ]);
     });
 
-    it('does not show a dose timed later than now', async () => {
-      await give({ time: '10:01' });
+    it('does not show a dose timed later than now, e.g. after the clock was set back', async () => {
+      await give({ time: '10:00' });
+
+      clock = new Date('2026-11-28T09:59:00');
 
       expect(await store.listDoseStatus(mia.id)).toEqual([]);
     });

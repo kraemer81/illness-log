@@ -11,6 +11,7 @@ Medikamentengaben haben fast immer eine genaue Uhrzeit. Symptome wie Husten oder
 - Ein Eintrag speichert `date` als lokales Kalenderdatum (`YYYY-MM-DD`) und `time` als lokale Uhrzeit (`HH:mm`) oder `null` („ohne Uhrzeit“).
 - Es gibt keinen Zeitstempel mit Zeitzone. Gespeichert wird, was die Person auf der Uhr gesehen hat.
 - Ein Feld für die Tageszeit (morgens, abends …) gibt es nicht. Das gehört in die Notiz, oder man wählt eine ungefähre Uhrzeit.
+- Ein Eintrag darf nicht nach dem aktuellen Zeitpunkt liegen, also weder ein späteres Datum noch heute eine spätere Uhrzeit haben. Wer etwas gleich gibt, erfasst es mit „Jetzt“.
 - Innerhalb eines Tages stehen Einträge ohne Uhrzeit oben („ganztags“), danach folgen die übrigen nach Uhrzeit.
 - `createdAt`/`updatedAt` sind dagegen technische Metadaten und werden als ISO-Zeitstempel gespeichert.
 

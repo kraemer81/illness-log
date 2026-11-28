@@ -81,19 +81,22 @@ const oneDecimal = (n: number) => n.toFixed(1).replace('.', ',');
 
 /**
  * Normalises an entry's own fields and rejects values the user has to correct
- * (ADR 0002, 0004). `today` is the local date, `YYYY-MM-DD`. References to
+ * (ADR 0002, 0004), a date or time later than `now` included. References to
  * persons and catalog items are checked separately, as they need the database.
  */
-export function normalizeEntry(entry: NewEntry, today: string): NewEntry {
+export function normalizeEntry(entry: NewEntry, now: Date): NewEntry {
   if (!entry.dose && entry.symptoms.length === 0 && entry.temperatureC === undefined) {
     throw new ValidationError('Bitte erfasse eine Gabe, ein Symptom oder eine Temperatur.');
   }
   if (!isIsoDate(entry.date)) throw new ValidationError('Bitte gib ein gültiges Datum ein.');
-  if (entry.date > today) {
+  if (entry.date > localIsoDate(now)) {
     throw new ValidationError('Das Datum darf nicht in der Zukunft liegen.');
   }
   if (entry.time !== null && !isLocalTime(entry.time)) {
     throw new ValidationError('Bitte gib eine gültige Uhrzeit ein.');
+  }
+  if (entry.time !== null && localMoment(entry.date, entry.time) > now) {
+    throw new ValidationError('Der Zeitpunkt darf nicht in der Zukunft liegen.');
   }
   const amount = entry.dose?.amount;
   if (amount !== undefined && !(amount > 0 && Number.isFinite(amount))) {
