@@ -15,7 +15,7 @@
 
   type Action = 'export' | 'restore' | 'delete';
 
-  const PROGRESS_LABELS: Record<Action, string> = {
+  const progressLabels: Record<Action, string> = {
     export: 'Wird exportiert…',
     restore: 'Wird wiederhergestellt…',
     delete: 'Wird gelöscht…',
@@ -59,8 +59,8 @@
       const file = new File([writeBackup(backup)], backupFileName(backup), {
         type: 'application/json',
       });
-      await saveFile(file);
-      status = 'Sicherung exportiert.';
+      // Closing the share sheet saved nothing, so there is nothing to report.
+      if (await saveFile(file)) status = 'Sicherung exportiert.';
     }, 'Die Sicherung konnte nicht erstellt werden.');
   }
 
@@ -104,7 +104,7 @@
 
   {#snippet label(action: Action, idle: string)}
     {#if busy === action}
-      <span class="spinner" aria-hidden="true"></span>{PROGRESS_LABELS[action]}
+      <span class="spinner" aria-hidden="true"></span>{progressLabels[action]}
     {:else}
       {idle}
     {/if}

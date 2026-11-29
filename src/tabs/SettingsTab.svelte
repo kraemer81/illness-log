@@ -5,6 +5,12 @@
   import MedicationsCard from '../lib/components/MedicationsCard.svelte';
   import PersonsCard from '../lib/components/PersonsCard.svelte';
   import SymptomsCard from '../lib/components/SymptomsCard.svelte';
+  import {
+    leaveSubpageEntry,
+    subpageEntry,
+    subpageOf,
+    type SettingsSubpage,
+  } from '../lib/settingsHistory';
   import { useStore } from '../lib/store/context';
   import { THEME_PREFERENCES, type ThemePreference } from '../lib/store/store';
 
@@ -38,60 +44,45 @@
   });
   onDestroy(() => catalogSubscription.unsubscribe());
 
-  type Subpage = 'medications' | 'symptoms';
-  const subpageTitles: Record<Subpage, string> = {
+  const subpageTitles: Record<SettingsSubpage, string> = {
     medications: 'Medikamente',
     symptoms: 'Symptome',
   };
 
-  /*
-   * An open subpage has its own browser history entry, so the system back
-   * gesture returns to the main page instead of closing the app.
-   */
-  const HISTORY_KEY = 'settingsSubpage';
+  /** The open subpage, which has its own browser history entry. */
+  let subpage = $state<SettingsSubpage | undefined>();
 
-  let subpage = $state<Subpage | undefined>();
-
-  function isSubpageEntry(state: unknown): state is Record<typeof HISTORY_KEY, Subpage> {
-    return typeof state === 'object' && state !== null && HISTORY_KEY in state;
-  }
-
-  async function show(page: Subpage | undefined) {
+  async function show(page: SettingsSubpage | undefined) {
     subpage = page;
     await tick();
     window.scrollTo(0, 0);
   }
 
-  function openSubpage(page: Subpage) {
+  function openSubpage(page: SettingsSubpage) {
     // Each switch starts at the top; the browser must not restore the old position.
     history.scrollRestoration = 'manual';
-    history.pushState({ [HISTORY_KEY]: page }, '');
+    history.pushState(subpageEntry(page), '');
     void show(page);
   }
 
   function onpopstate(event: PopStateEvent) {
-    void show(isSubpageEntry(event.state) ? event.state[HISTORY_KEY] : undefined);
-  }
-
-  /** Removes the subpage's history entry, if one is open. */
-  function leaveSubpage() {
-    if (isSubpageEntry(history.state)) history.back();
+    void show(subpageOf(event.state));
   }
 
   /** Returns to the main page, e.g. when the tab's nav item is tapped again. */
   export function showMainPage() {
     if (subpage === undefined) return;
-    leaveSubpage();
+    leaveSubpageEntry();
     void show(undefined);
   }
 
-  onDestroy(leaveSubpage);
+  onDestroy(() => leaveSubpageEntry());
 </script>
 
 <svelte:window {onpopstate} />
 
 {#if subpage}
-  <header class="subpage-header">
+  <header class="header-row subpage-header">
     <button type="button" class="icon" aria-label="Zurück" onclick={() => history.back()}>
       <!-- Material Icons "arrow_back" (Apache License 2.0). -->
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -137,7 +128,7 @@
   <BackupCard />
 {/if}
 
-{#snippet navRow(page: Subpage, label: string, count: string | undefined)}
+{#snippet navRow(page: SettingsSubpage, label: string, count: string | undefined)}
   <li>
     <button type="button" class="nav-row" onclick={() => openSubpage(page)}>
       <span class="nav-row-text">
@@ -153,21 +144,9 @@
 {/snippet}
 
 <style>
+  /* The back arrow's icon lines up with the page content below. */
   .subpage-header {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
     margin: calc(-1 * var(--space-2)) 0 var(--space-4) calc(-1 * var(--space-2));
-  }
-
-  .subpage-header h1 {
-    margin: 0;
-  }
-
-  svg {
-    width: 24px;
-    height: 24px;
-    fill: currentColor;
   }
 
   /* The rows reach the card's edges, so the whole width is the touch target. */
@@ -207,7 +186,9 @@
 
   .nav-row svg {
     flex: none;
-    color: var(--color-on-surface-variant);
+    width: 24px;
+    height: 24px;
+    fill: var(--color-on-surface-variant);
   }
 
   .segmented {

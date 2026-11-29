@@ -19,21 +19,22 @@ const browserTargets: SaveFileTargets = {
 
 /**
  * Hands the file to the share sheet (e.g. on Android) or, where it can't take
- * files or fails, downloads it. Closing the share sheet without choosing a
- * target is not an error.
+ * files or fails, downloads it. Resolves to `false` if the share sheet was
+ * closed without choosing a target, which is not an error, else to `true`.
  */
-export async function saveFile(file: File, targets = browserTargets): Promise<void> {
+export async function saveFile(file: File, targets = browserTargets): Promise<boolean> {
   const { navigator } = targets;
   const data = { files: [file] };
   if (!navigator.share || !navigator.canShare?.(data)) {
     targets.download(file);
-    return;
+    return true;
   }
   try {
     await navigator.share(data);
   } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') return;
+    if (e instanceof DOMException && e.name === 'AbortError') return false;
     // E.g. a lost user activation after the export took too long.
     targets.download(file);
   }
+  return true;
 }

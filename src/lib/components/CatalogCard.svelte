@@ -4,7 +4,7 @@
   import type { CatalogDeletion } from '../store/store';
 
   let {
-    heading,
+    label,
     kindName,
     items,
     intro,
@@ -16,12 +16,13 @@
     restore,
     merge,
   }: {
-    heading: string;
+    /** The accessible name of the card, e.g. "Medikamente"; the page title shows it. */
+    label: string;
     /** One item of this kind in German, e.g. "Medikament"; neuter like both kinds. */
     kindName: string;
     /** All items of this kind, archived ones included, in display order. */
     items: T[];
-    /** Explanatory text under the heading. */
+    /** Explanatory text at the top of the card. */
     intro?: Snippet;
     /** What is shown under an item's name. */
     details?: Snippet<[T]>;
@@ -128,7 +129,7 @@
 </script>
 
 <!-- Shown on its own page, whose title already names the kind. -->
-<section class="card" aria-label={heading}>
+<section class="card" aria-label={label}>
   {@render intro?.()}
 
   <ul class="divided-list">

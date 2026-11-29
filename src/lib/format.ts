@@ -62,13 +62,26 @@ export function parseDecimal(text: string): number | undefined {
   return Number(trimmed.replace(',', '.'));
 }
 
-const WEEKDAYS = ['So.', 'Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.'];
+const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+
+/** The parts of a `YYYY-MM-DD` date as shown, e.g. weekday "Sa", day "28", month "11". */
+function dateParts(date: string) {
+  const [year, month, day] = date.split('-');
+  const weekday = WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]!;
+  return { year, month, day, weekday };
+}
+
+/** "heute" or "gestern" for `date` seen on `today` (both `YYYY-MM-DD`), else `undefined`. */
+function todayOrYesterday(date: string, today: string): string | undefined {
+  if (date === today) return 'heute';
+  if (date === addDays(today, -1)) return 'gestern';
+  return undefined;
+}
 
 /** The heading of a day in the history, e.g. "Sa., 28.11.2026" for `2026-11-28`. */
 export function formatDayHeading(date: string): string {
-  const [year, month, day] = date.split('-');
-  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-  return `${WEEKDAYS[weekday]}, ${day}.${month}.${year}`;
+  const { year, month, day, weekday } = dateParts(date);
+  return `${weekday}., ${day}.${month}.${year}`;
 }
 
 /** The time since a dose, e.g. "vor 25 min", "vor 3 h 20 min", "vor 2 h". */
@@ -82,9 +95,12 @@ export function formatElapsed(minutes: number): string {
 
 /** "heute" or "gestern" for `date` seen on `today` (both `YYYY-MM-DD`), else its day heading. */
 export function formatRelativeDay(date: string, today: string): string {
-  if (date === today) return 'heute';
-  if (date === addDays(today, -1)) return 'gestern';
-  return formatDayHeading(date);
+  return todayOrYesterday(date, today) ?? formatDayHeading(date);
+}
+
+/** The time of an entry, or "ganztags" for an untimed one. */
+export function formatEntryTime(time: string | null): string {
+  return time ?? 'ganztags';
 }
 
 /**
@@ -93,15 +109,8 @@ export function formatRelativeDay(date: string, today: string): string {
  * e.g. "heute 14:30", "gestern ganztags", "Mo 23.11. 08:10".
  */
 export function formatEntryDateTime(date: string, time: string | null, today: string): string {
-  let day: string;
-  if (date === today) day = 'heute';
-  else if (date === addDays(today, -1)) day = 'gestern';
-  else {
-    const [, month, dayOfMonth] = date.split('-');
-    const weekday = WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]!.replace('.', '');
-    day = `${weekday} ${dayOfMonth}.${month}.`;
-  }
-  return `${day} ${time ?? 'ganztags'}`;
+  const { month, day, weekday } = dateParts(date);
+  return `${todayOrYesterday(date, today) ?? `${weekday} ${day}.${month}.`} ${formatEntryTime(time)}`;
 }
 
 /**

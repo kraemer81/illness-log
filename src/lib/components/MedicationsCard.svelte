@@ -17,7 +17,7 @@
 </script>
 
 <CatalogCard
-  heading="Medikamente"
+  label="Medikamente"
   kindName="Medikament"
   items={medications}
   mergeTargets={(medication) =>

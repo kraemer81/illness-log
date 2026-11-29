@@ -1220,6 +1220,18 @@ describe('entries', () => {
       subscription.unsubscribe();
     });
 
+    it('are emitted again as time passes, so "heute" and "gestern" keep up', async () => {
+      store.close();
+      store = await openIllnessLogStore(dbName, { now: () => clock, statusRefreshMs: 10 });
+      await add({ date: '2026-11-28', note: 'Sa' });
+      let emissions = 0;
+      const subscription = store.watchRecentEntries(1).subscribe(() => emissions++);
+
+      await vi.waitFor(() => expect(emissions).toBeGreaterThanOrEqual(3));
+
+      subscription.unsubscribe();
+    });
+
     it('report a failing read under "Letzte Einträge"', async () => {
       const problems: string[] = [];
       onTestFinished(store.onReadProblem((p) => problems.push(`${p.data}: ${p.kind}`)));

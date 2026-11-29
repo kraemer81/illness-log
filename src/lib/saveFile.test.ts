@@ -12,7 +12,7 @@ describe('saveFile', () => {
     const share = vi.fn(async () => {});
     const t = targets({ canShare: () => true, share });
 
-    await saveFile(file, t);
+    await expect(saveFile(file, t)).resolves.toBe(true);
 
     expect(share).toHaveBeenCalledWith({ files: [file] });
     expect(t.download).not.toHaveBeenCalled();
@@ -24,18 +24,18 @@ describe('saveFile', () => {
   ])('downloads the file when %s', async (_, navigator) => {
     const t = targets(navigator);
 
-    await saveFile(file, t);
+    await expect(saveFile(file, t)).resolves.toBe(true);
 
     expect(t.download).toHaveBeenCalledWith(file);
   });
 
-  it('treats closing the share sheet without choosing a target as done', async () => {
+  it('reports closing the share sheet without choosing a target as not saved', async () => {
     const share = vi.fn(async () => {
       throw new DOMException('Share canceled', 'AbortError');
     });
     const t = targets({ canShare: () => true, share });
 
-    await expect(saveFile(file, t)).resolves.toBeUndefined();
+    await expect(saveFile(file, t)).resolves.toBe(false);
     expect(t.download).not.toHaveBeenCalled();
   });
 
@@ -45,7 +45,7 @@ describe('saveFile', () => {
     });
     const t = targets({ canShare: () => true, share });
 
-    await saveFile(file, t);
+    await expect(saveFile(file, t)).resolves.toBe(true);
 
     expect(t.download).toHaveBeenCalledWith(file);
   });

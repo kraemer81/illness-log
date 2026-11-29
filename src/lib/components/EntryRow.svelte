@@ -1,45 +1,46 @@
 <script lang="ts">
-  import { formatAmount, formatEntryDateTime, formatTemperature } from '../format';
+  import { formatAmount, formatEntryDateTime, formatEntryTime, formatTemperature } from '../format';
   import { personColorCss } from '../personColors';
-  import { localIsoDate, type HistoryEntry } from '../store/store';
+  import type { HistoryEntry } from '../store/store';
 
   let {
     entry,
     showPerson = true,
-    showDate = false,
+    today,
     onedit,
   }: {
     entry: HistoryEntry;
     /** Shows the person's color dot and name; off where a list shows one person only. */
     showPerson?: boolean;
     /**
-     * Shows the date with the time, e.g. "heute 14:30", "Mo 23.11. ganztags";
-     * off where the list groups rows under day headings.
+     * Today's date (`YYYY-MM-DD`); if given, the row shows the date with the
+     * time relative to it, e.g. "heute 14:30", "Mo 23.11. ganztags". Left out
+     * where the list groups rows under day headings.
      */
-    showDate?: boolean;
+    today?: string;
     /** Called when the row is tapped; the whole row opens the entry. */
     onedit: (entry: HistoryEntry) => void;
   } = $props();
 
-  // Read again with every new entry object, which the store emits after each change.
-  const today = $derived.by(() => {
-    void entry;
-    return localIsoDate(new Date());
-  });
+  const when = $derived(
+    today === undefined
+      ? formatEntryTime(entry.time)
+      : formatEntryDateTime(entry.date, entry.time, today),
+  );
 </script>
 
 <button
   type="button"
   class="entry"
-  aria-label="Eintrag {entry.time ?? 'ganztags'} für {entry.person.name} bearbeiten"
+  aria-label="Eintrag {when} für {entry.person.name} bearbeiten"
   onclick={() => onedit(entry)}
 >
-  {#if !showDate}
-    <span class="time">{entry.time ?? 'ganztags'}</span>
+  {#if today === undefined}
+    <span class="time">{when}</span>
   {/if}
   <span class="details">
-    {#if showDate}
-      <span class="line when">{formatEntryDateTime(entry.date, entry.time, today)}</span>
+    {#if today !== undefined}
+      <span class="line when">{when}</span>
     {/if}
     {#if showPerson}
       <span class="person">

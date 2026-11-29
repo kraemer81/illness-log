@@ -16,7 +16,7 @@
 </script>
 
 <CatalogCard
-  heading="Symptome"
+  label="Symptome"
   kindName="Symptom"
   items={symptoms}
   mergeTargets={(symptom) => symptoms.filter((s) => s.id !== symptom.id)}

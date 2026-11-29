@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { HistoryEntry } from '../store/store';
+  import { localIsoDate, type HistoryEntry } from '../store/store';
   import EntryRow from './EntryRow.svelte';
 
   let {
@@ -7,7 +7,7 @@
     onedit,
     onshowall,
   }: {
-    /** The newest entries of all persons, in history order. */
+    /** The newest entries of all persons, in history order; emitted at least once a minute. */
     entries: HistoryEntry[];
     onedit: (entry: HistoryEntry) => void;
     /** Opens the full history. */
@@ -15,10 +15,16 @@
   } = $props();
 
   const uid = $props.id();
+
+  // Read again with every new list, so "heute" and "gestern" follow the day.
+  const today = $derived.by(() => {
+    void entries;
+    return localIsoDate(new Date());
+  });
 </script>
 
 <section class="card" aria-labelledby="{uid}-heading">
-  <div class="card-header">
+  <div class="header-row card-header">
     <h2 id="{uid}-heading">Letzte Einträge</h2>
     <button type="button" class="text" onclick={onshowall}>Alle anzeigen</button>
   </div>
@@ -28,7 +34,7 @@
     <ul class="divided-list">
       {#each entries as entry (entry.id)}
         <li>
-          <EntryRow {entry} showDate {onedit} />
+          <EntryRow {entry} {today} {onedit} />
         </li>
       {/each}
     </ul>
@@ -37,14 +43,8 @@
 
 <style>
   .card-header {
-    display: flex;
-    align-items: center;
     justify-content: space-between;
     /* The button's touch target bleeds into the card padding instead of growing the header. */
     margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) var(--space-1) 0;
-  }
-
-  .card-header h2 {
-    margin: 0;
   }
 </style>

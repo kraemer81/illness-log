@@ -7,6 +7,7 @@ import {
   formatDecimalInput,
   formatEarliestNext,
   formatEntryDateTime,
+  formatEntryTime,
   formatElapsed,
   formatHours,
   formatRelativeDay,
@@ -148,6 +149,15 @@ describe('formatEarliestNext', () => {
     ['2026-12-01', '22:15', '2026-11-28', 'frühestens ab Di., 01.12.2026 22:15'],
   ])('shows %s %s on %s as %s', (date, time, today, expected) => {
     expect(formatEarliestNext({ date, time }, today)).toBe(expected);
+  });
+});
+
+describe('formatEntryTime', () => {
+  it.each<[string | null, string]>([
+    ['14:30', '14:30'],
+    [null, 'ganztags'],
+  ])('shows %s as %s', (time, expected) => {
+    expect(formatEntryTime(time)).toBe(expected);
   });
 });
 

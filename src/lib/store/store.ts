@@ -302,7 +302,10 @@ export interface StoreOptions {
   slowReadMs?: number;
   /** The current time, for timestamps and "today". Defaults to the real time. */
   now?: () => Date;
-  /** How often a watched dose status or overview is re-evaluated without a data change. */
+  /**
+   * How often a watched dose status, overview or list of recent entries is
+   * emitted again without a data change.
+   */
   statusRefreshMs?: number;
 }
 
@@ -406,7 +409,10 @@ export interface IllnessLogStore {
   watchHistory(personId?: string): Observable<HistoryDay[]>;
   /** The first `limit` entries of the whole history, in history order, resolved like it. */
   listRecentEntries(limit: number): Promise<HistoryEntry[]>;
-  /** Emits the recent entries like `listRecentEntries` and again after every change. */
+  /**
+   * Emits the recent entries like `listRecentEntries`, again after every change
+   * and at least once a minute, so "heute" and "gestern" keep up past midnight.
+   */
   watchRecentEntries(limit: number): Observable<HistoryEntry[]>;
   /** A backup of all settings, persons, catalog items and entries, made now. */
   exportBackup(): Promise<Backup>;
@@ -1195,7 +1201,12 @@ export async function openIllnessLogStore(
     listRecentEntries: readRecentEntries,
 
     watchRecentEntries(limit) {
-      return watch('Letzte Einträge', () => readRecentEntries(limit));
+      return ticking(
+        watch('Letzte Einträge', () => readRecentEntries(limit)),
+        // A new array each time, so a list that reads the day off it renders again.
+        (entries) => [...entries],
+        statusRefreshMs,
+      );
     },
 
     async exportBackup() {
