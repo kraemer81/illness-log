@@ -210,6 +210,29 @@ export interface DoseStatusLine {
   earliestNext?: LocalDateTime;
 }
 
+/** One medication in an overview: how many doses of it were given. */
+export interface OverviewMedication {
+  /** Archived ones included. */
+  medication: Medication;
+  doses: number;
+}
+
+/** One symptom in an overview: on how many distinct days it occurred. */
+export interface OverviewSymptom {
+  /** Archived ones included. */
+  symptom: Symptom;
+  days: number;
+}
+
+/**
+ * What one person had over the 30 calendar days ending today, each list
+ * sorted by count, highest first, then by name.
+ */
+export interface Overview {
+  medications: OverviewMedication[];
+  symptoms: OverviewSymptom[];
+}
+
 interface SettingRow {
   key: keyof Settings;
   value: Settings[keyof Settings];
@@ -268,7 +291,7 @@ export interface StoreOptions {
   slowReadMs?: number;
   /** The current time, for timestamps and "today". Defaults to the real time. */
   now?: () => Date;
-  /** How often a watched dose status is re-evaluated without a data change. */
+  /** How often a watched dose status or overview is re-evaluated without a data change. */
   statusRefreshMs?: number;
 }
 
@@ -350,13 +373,26 @@ export interface IllnessLogStore {
   /** Validates and stores a new entry; rejects with a German `ValidationError`. */
   addEntry(entry: NewEntry): Promise<Entry>;
   /**
-   * All entries grouped by day, newest day first. Within a day untimed entries
-   * come first, then timed entries by time descending; ties put the most
-   * recently created entry first.
+   * Replaces all editable fields of the entry, the person included; left-out
+   * optional fields are removed. Validates like `addEntry`.
    */
-  listHistory(): Promise<HistoryDay[]>;
+  updateEntry(id: string, entry: NewEntry): Promise<void>;
+  deleteEntry(id: string): Promise<void>;
+  /** The person's overview of the last 30 days; see `Overview`. */
+  getOverview(personId: string): Promise<Overview>;
+  /**
+   * Emits the overview like `getOverview`, again after every change and at
+   * least once a minute, so the window moves on when a new day begins.
+   */
+  watchOverview(personId: string): Observable<Overview>;
+  /**
+   * All entries, or only this person's, grouped by day, newest day first.
+   * Within a day untimed entries come first, then timed entries by time
+   * descending; ties put the most recently created entry first.
+   */
+  listHistory(personId?: string): Promise<HistoryDay[]>;
   /** Emits the history like `listHistory` and again after every change. */
-  watchHistory(): Observable<HistoryDay[]>;
+  watchHistory(personId?: string): Observable<HistoryDay[]>;
   /** Calls `listener` for every watched read that fails or hangs; returns an unsubscribe function. */
   onReadProblem(listener: (problem: ReadProblem) => void): () => void;
   close(): void;
@@ -397,6 +433,9 @@ function byHistoryOrder(a: Entry, b: Entry): number {
  * of its day, then by creation.
  */
 const doseOrderKey = (e: Entry) => `${e.date}T${e.time ?? '00:00'}|${e.createdAt}`;
+
+/** How many calendar days an overview covers, today included. */
+export const OVERVIEW_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -450,6 +489,50 @@ function doseStatus({ entries, medicationById }: RecentDoses, moment: Date): Dos
         ...(next && { earliestNext: next }),
       };
     });
+}
+
+/** The first day of the overview window at `moment`: today − 29. */
+const overviewStart = (moment: Date) => addDays(localIsoDate(moment), -(OVERVIEW_DAYS - 1));
+
+/**
+ * A person's entries that were in the overview window when they were read,
+ * with the whole catalog. As the window only moves on, they still include
+ * every entry in the window later.
+ */
+interface OverviewEntries {
+  entries: Entry[];
+  medications: Medication[];
+  symptoms: Symptom[];
+}
+
+/** The overview at `moment` from entries read at or before `moment`. */
+function overview({ entries, medications, symptoms }: OverviewEntries, moment: Date): Overview {
+  const since = overviewStart(moment);
+  const today = localIsoDate(moment);
+  const doses = new Map<string, number>();
+  const symptomDays = new Map<string, Set<string>>();
+  for (const e of entries.filter((e) => e.date >= since && e.date <= today)) {
+    if (e.dose) doses.set(e.dose.medicationId, (doses.get(e.dose.medicationId) ?? 0) + 1);
+    for (const id of e.symptomIds) {
+      symptomDays.set(id, (symptomDays.get(id) ?? new Set()).add(e.date));
+    }
+  }
+  /** The items counted at least once with their count, most first, then by name. */
+  const counted = <T extends Medication | Symptom>(items: T[], count: (id: string) => number) =>
+    items
+      .map((item) => ({ item, count: count(item.id) }))
+      .filter(({ count }) => count > 0)
+      .sort((a, b) => b.count - a.count || byName(a.item, b.item));
+  return {
+    medications: counted(medications, (id) => doses.get(id) ?? 0).map(({ item, count }) => ({
+      medication: item,
+      doses: count,
+    })),
+    symptoms: counted(symptoms, (id) => symptomDays.get(id)?.size ?? 0).map(({ item, count }) => ({
+      symptom: item,
+      days: count,
+    })),
+  };
 }
 
 /**
@@ -730,6 +813,61 @@ export async function openIllnessLogStore(
     });
   }
 
+  /**
+   * Validates `entry` and stores it as a whole: as a new entry, or in place of
+   * the entry `replacedId`, keeping its id and creation time. Catalog items
+   * typed by name are added. Anything thrown aborts the transaction, so a
+   * rejected entry leaves no new catalog items behind.
+   */
+  async function writeEntry(entry: NewEntry, replacedId?: string): Promise<Entry> {
+    const valid = normalizeEntry(entry, now());
+    return db.transaction('rw', [db.persons, db.medications, db.symptoms, db.entries], async () => {
+      let meta = newMeta(now());
+      if (replacedId !== undefined) {
+        const current = await db.entries.get(replacedId);
+        if (!current) throw new ValidationError('Diesen Eintrag gibt es nicht mehr.');
+        meta = { ...meta, id: replacedId, createdAt: current.createdAt };
+      }
+      if (!(await db.persons.get(valid.personId))) {
+        throw new ValidationError('Diese Person gibt es nicht mehr.');
+      }
+      const { dose, symptoms, ...fields } = valid;
+      const symptomIds: string[] = [];
+      for (const ref of symptoms) symptomIds.push(await resolveSymptom(ref));
+      const row: Entry = {
+        ...meta,
+        ...fields,
+        ...(dose && {
+          dose: {
+            medicationId: await resolveMedication(dose.medication),
+            ...(dose.amount !== undefined && { amount: dose.amount }),
+          },
+        }),
+        symptomIds: [...new Set(symptomIds)],
+      };
+      // `put` replaces the whole record, so left-out optional fields disappear.
+      await (replacedId === undefined ? db.entries.add(row) : db.entries.put(row));
+      return row;
+    });
+  }
+
+
+  /** This person's entries in the overview window at the moment of reading. */
+  async function readOverviewEntries(personId: string): Promise<OverviewEntries> {
+    const since = overviewStart(now());
+    return db.transaction('r', [db.medications, db.symptoms, db.entries], async () => {
+      const [entries, medications, symptoms] = await Promise.all([
+        db.entries
+          .where('[personId+date]')
+          .between([personId, since], [personId, Dexie.maxKey])
+          .toArray(),
+        db.medications.toArray(),
+        db.symptoms.toArray(),
+      ]);
+      return { entries, medications, symptoms };
+    });
+  }
+
   /** The first palette color no person uses, else the first color. */
   async function unusedColor(): Promise<PersonColor> {
     const used = new Set((await db.persons.toArray()).map((p) => p.color));
@@ -786,13 +924,15 @@ export async function openIllnessLogStore(
     });
   }
 
-  async function readHistory(): Promise<HistoryDay[]> {
+  async function readHistory(personId?: string): Promise<HistoryDay[]> {
     return db.transaction(
       'r',
       [db.persons, db.medications, db.symptoms, db.entries],
       async () => {
         const [entries, persons, medications, symptoms] = await Promise.all([
-          db.entries.toArray(),
+          personId === undefined
+            ? db.entries.toArray()
+            : db.entries.where('personId').equals(personId).toArray(),
           db.persons.toArray(),
           db.medications.toArray(),
           db.symptoms.toArray(),
@@ -978,37 +1118,34 @@ export async function openIllnessLogStore(
       );
     },
 
-    async addEntry(entry) {
-      const valid = normalizeEntry(entry, now());
-      return db.transaction('rw', [db.persons, db.medications, db.symptoms, db.entries], async () => {
-        // Anything thrown below aborts the transaction, so a failed entry
-        // leaves no new catalog items behind.
-        if (!(await db.persons.get(valid.personId))) {
-          throw new ValidationError('Diese Person gibt es nicht mehr.');
-        }
-        const { dose, symptoms, ...fields } = valid;
-        const symptomIds: string[] = [];
-        for (const ref of symptoms) symptomIds.push(await resolveSymptom(ref));
-        const row: Entry = {
-          ...newMeta(now()),
-          ...fields,
-          ...(dose && {
-            dose: {
-              medicationId: await resolveMedication(dose.medication),
-              ...(dose.amount !== undefined && { amount: dose.amount }),
-            },
-          }),
-          symptomIds: [...new Set(symptomIds)],
-        };
-        await db.entries.add(row);
-        return row;
-      });
+    addEntry(entry) {
+      return writeEntry(entry);
+    },
+
+    async updateEntry(id, entry) {
+      await writeEntry(entry, id);
+    },
+
+    async deleteEntry(id) {
+      await db.entries.delete(id);
+    },
+
+    async getOverview(personId) {
+      return overview(await readOverviewEntries(personId), now());
+    },
+
+    watchOverview(personId) {
+      return ticking(
+        watch('Übersicht', () => readOverviewEntries(personId)),
+        (entries) => overview(entries, now()),
+        statusRefreshMs,
+      );
     },
 
     listHistory: readHistory,
 
-    watchHistory() {
-      return watch('Verlauf', readHistory);
+    watchHistory(personId) {
+      return watch('Verlauf', () => readHistory(personId));
     },
 
     onReadProblem(listener) {

@@ -9,6 +9,7 @@ import {
   type MedicationFields,
   type MedicationRef,
   type NewEntry,
+  type HistoryDay,
   type Person,
   type PersonColor,
   type Symptom,
@@ -1109,6 +1110,267 @@ describe('entries', () => {
     await vi.waitFor(() => expect(seen).toEqual([0, 1]));
 
     subscription.unsubscribe();
+  });
+
+  /** The notes of the entries of `days`, newest first. */
+  const notes = (days: HistoryDay[]) => days.flatMap((day) => day.entries.map((e) => e.note));
+
+  /** The entries of the whole history, newest first. */
+  async function historyEntries() {
+    return (await store.listHistory()).flatMap((day) => day.entries);
+  }
+
+  describe('history filtered by person', () => {
+    it("lists only that person's entries, and all entries without a filter", async () => {
+      const leo = await store.addPerson({ name: 'Leo' });
+      await store.addEntry(cough({ note: 'Mia' }));
+      await store.addEntry(cough({ personId: leo.id, date: '2026-11-27', note: 'Leo' }));
+
+      expect(notes(await store.listHistory(leo.id))).toEqual(['Leo']);
+      expect(notes(await store.listHistory(mia.id))).toEqual(['Mia']);
+      expect(notes(await store.listHistory())).toEqual(['Mia', 'Leo']);
+    });
+
+    it("notifies watchers only of that person's entries", async () => {
+      const leo = await store.addPerson({ name: 'Leo' });
+      const seen: (string | undefined)[][] = [];
+      const subscription = store.watchHistory(leo.id).subscribe((days) => seen.push(notes(days)));
+
+      await vi.waitFor(() => expect(seen).toEqual([[]]));
+      await store.addEntry(cough({ note: 'Mia' }));
+      await store.addEntry(cough({ personId: leo.id, note: 'Leo' }));
+      await vi.waitFor(() => expect(seen.at(-1)).toEqual(['Leo']));
+
+      expect(seen.flat()).not.toContain('Mia');
+      subscription.unsubscribe();
+    });
+  });
+
+  describe('editing', () => {
+    /** The only entry of the history. */
+    async function onlyEntry() {
+      const entries = await historyEntries();
+      expect(entries).toHaveLength(1);
+      return entries[0]!;
+    }
+
+    it('replaces all fields, the person included, removes left-out ones and refreshes updatedAt', async () => {
+      const leo = await store.addPerson({ name: 'Leo' });
+      const saved = await store.addEntry(
+        entry({
+          dose: { medication: { id: ibuprofen.id }, amount: 150 },
+          symptoms: [symptom('Fieber')],
+          temperatureC: 39.2,
+          note: 'trinkt wenig',
+        }),
+      );
+      clock = new Date('2026-11-28T11:00:00');
+
+      await store.updateEntry(saved.id, {
+        personId: leo.id,
+        date: '2026-11-27',
+        time: null,
+        symptoms: [symptom('Husten'), symptom('Schnupfen')],
+      });
+
+      const edited = await onlyEntry();
+      expect(edited).toEqual({
+        id: saved.id,
+        createdAt: saved.createdAt,
+        updatedAt: clock.toISOString(),
+        personId: leo.id,
+        date: '2026-11-27',
+        time: null,
+        symptomIds: [symptomIds.Husten, symptomIds.Schnupfen],
+        person: leo,
+        symptoms: [
+          expect.objectContaining({ name: 'Husten' }),
+          expect.objectContaining({ name: 'Schnupfen' }),
+        ],
+      });
+    });
+
+    it('rejects what logging rejects and leaves the entry unchanged', async () => {
+      const saved = await store.addEntry(cough());
+      const before = await onlyEntry();
+
+      await expect(store.updateEntry(saved.id, entry({ note: 'nur Notiz' }))).rejects.toThrow(
+        new ValidationError('Bitte erfasse eine Gabe, ein Symptom oder eine Temperatur.'),
+      );
+      await expect(store.updateEntry(saved.id, cough({ time: '10:01' }))).rejects.toThrow(
+        new ValidationError('Der Zeitpunkt darf nicht in der Zukunft liegen.'),
+      );
+      await expect(
+        store.updateEntry(saved.id, cough({ personId: crypto.randomUUID() })),
+      ).rejects.toThrow(new ValidationError('Diese Person gibt es nicht mehr.'));
+
+      expect(await onlyEntry()).toEqual(before);
+    });
+
+    it('adds a medication typed by name to the catalog, like logging', async () => {
+      const saved = await store.addEntry(cough());
+
+      await store.updateEntry(
+        saved.id,
+        cough({ dose: { medication: { name: 'Nurofen Saft', unit: 'ml' }, amount: 5 } }),
+      );
+
+      const edited = await onlyEntry();
+      expect([edited.medication?.name, edited.medication?.unit, edited.dose?.amount]).toEqual([
+        'Nurofen Saft',
+        'ml',
+        5,
+      ]);
+    });
+
+    it('rejects an entry that was deleted meanwhile', async () => {
+      const saved = await store.addEntry(cough());
+      await store.deleteEntry(saved.id);
+
+      await expect(store.updateEntry(saved.id, cough())).rejects.toThrow(
+        new ValidationError('Diesen Eintrag gibt es nicht mehr.'),
+      );
+      expect(await store.listHistory()).toEqual([]);
+    });
+  });
+
+  describe('deleting', () => {
+    it('removes the entry and leaves the others', async () => {
+      const kept = await store.addEntry(cough({ note: 'bleibt' }));
+      const removed = await store.addEntry(cough({ note: 'weg' }));
+
+      await store.deleteEntry(removed.id);
+
+      expect((await historyEntries()).map((e) => e.id)).toEqual([kept.id]);
+    });
+  });
+
+  describe('overview', () => {
+    /** Logs a dose of `medicationId` for Mia on `date`. */
+    function give(medicationId: string, date = '2026-11-28') {
+      return store.addEntry(entry({ date, time: null, dose: { medication: { id: medicationId } } }));
+    }
+
+    it('counts doses per medication, most first, then by name, archived ones included', async () => {
+      const paracetamol = (await store.listMedications()).find((m) => m.name === 'Paracetamol')!;
+      await give(paracetamol.id, '2026-11-26');
+      await give(ibuprofen.id, '2026-11-26');
+      await give(paracetamol.id, '2026-11-27');
+      await give(ibuprofen.id, '2026-11-27');
+      await give(ibuprofen.id, '2026-11-27');
+      const nasal = await store.addEntry(
+        entry({ dose: { medication: { name: 'Nasenspray', unit: 'spray' } } }),
+      );
+      await store.addEntry(
+        entry({ dose: { medication: { name: 'Augentropfen', unit: 'drop' } } }),
+      );
+      await store.deleteMedication(nasal.dose!.medicationId);
+
+      const { medications } = await store.getOverview(mia.id);
+
+      expect(medications.map((line) => [line.medication.name, line.doses])).toEqual([
+        ['Ibuprofen', 3],
+        ['Paracetamol', 2],
+        ['Augentropfen', 1],
+        ['Nasenspray', 1],
+      ]);
+    });
+
+    it('counts symptoms by distinct days, most first, then by name, archived ones included', async () => {
+      /** Logs an entry for Mia on `date` with the seeded symptoms `names`. */
+      const report = (date: string, time: string | null, ...names: string[]) =>
+        store.addEntry(entry({ date, time, symptoms: names.map(symptom) }));
+      await report('2026-11-26', '08:00', 'Fieber', 'Husten');
+      await report('2026-11-26', '20:00', 'Fieber');
+      await report('2026-11-26', null, 'Fieber');
+      await report('2026-11-27', '08:00', 'Husten', 'Bauchweh');
+      await report('2026-11-28', '08:00', 'Fieber');
+      await store.deleteSymptom(symptomIds.Bauchweh!);
+
+      const { symptoms } = await store.getOverview(mia.id);
+
+      expect(symptoms.map((line) => [line.symptom.name, line.days])).toEqual([
+        ['Fieber', 2],
+        ['Husten', 2],
+        ['Bauchweh', 1],
+      ]);
+    });
+
+    it('covers the 30 calendar days ending today, by the store clock', async () => {
+      clock = new Date('2026-11-28T23:59:00');
+      const report = (date: string) =>
+        store.addEntry(entry({ date, time: null, symptoms: [symptom('Husten')] }));
+      await give(ibuprofen.id, '2026-10-29');
+      await report('2026-10-29');
+      await give(ibuprofen.id, '2026-10-30');
+      await report('2026-10-30');
+      await give(ibuprofen.id, '2026-11-28');
+      await report('2026-11-28');
+
+      const counts = async () => {
+        const { medications, symptoms } = await store.getOverview(mia.id);
+        return [medications[0]?.doses ?? 0, symptoms[0]?.days ?? 0];
+      };
+
+      expect(await counts()).toEqual([2, 2]);
+      clock = new Date('2026-11-29T00:00:00');
+      expect(await counts()).toEqual([1, 1]);
+      // Entries dated after today, e.g. once the clock went back, are not counted.
+      clock = new Date('2026-11-27T12:00:00');
+      expect(await counts()).toEqual([2, 2]);
+    });
+
+    it("counts only that person's entries", async () => {
+      const leo = await store.addPerson({ name: 'Leo' });
+      await give(ibuprofen.id);
+      await store.addEntry(
+        entry({ personId: leo.id, dose: { medication: { id: ibuprofen.id } }, symptoms: [symptom('Husten')] }),
+      );
+
+      expect(await store.getOverview(mia.id)).toEqual({
+        medications: [{ medication: ibuprofen, doses: 1 }],
+        symptoms: [],
+      });
+    });
+
+    describe('when watched', () => {
+      beforeEach(async () => {
+        store.close();
+        store = await openIllnessLogStore(dbName, { now: () => clock, statusRefreshMs: 10 });
+      });
+
+      /** Watches Mia's overview, recording the Ibuprofen doses of every emission. */
+      function watchDoses() {
+        const seen: number[] = [];
+        const subscription = store
+          .watchOverview(mia.id)
+          .subscribe((overview) => seen.push(overview.medications[0]?.doses ?? 0));
+        return { seen, subscription };
+      }
+
+      it('notifies watchers when an entry changes', async () => {
+        const { seen, subscription } = watchDoses();
+        await vi.waitFor(() => expect(seen.at(-1)).toBe(0));
+
+        const given = await give(ibuprofen.id);
+        await vi.waitFor(() => expect(seen.at(-1)).toBe(1));
+        await store.deleteEntry(given.id);
+        await vi.waitFor(() => expect(seen.at(-1)).toBe(0));
+
+        subscription.unsubscribe();
+      });
+
+      it('moves the window on when a new day begins', async () => {
+        await give(ibuprofen.id, '2026-10-30');
+        const { seen, subscription } = watchDoses();
+        await vi.waitFor(() => expect(seen.at(-1)).toBe(1));
+
+        clock = new Date('2026-11-29T00:00:00');
+        await vi.waitFor(() => expect(seen.at(-1)).toBe(0));
+
+        subscription.unsubscribe();
+      });
+    });
   });
 });
 

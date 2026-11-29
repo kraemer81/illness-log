@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, type Snippet } from 'svelte';
   import { errorMessage } from '../errorMessage';
   import { formatDecimalInput, formatUnit, parseDecimal } from '../format';
   import {
@@ -8,37 +8,59 @@
     nameKey,
     UNITS,
     type DoseStatusLine,
+    type Entry,
     type Medication,
     type MedicationRef,
     type NewEntry,
+    type Person,
     type Symptom,
     type Unit,
   } from '../store/store';
   import DateInput from './DateInput.svelte';
+  import PersonChips from './PersonChips.svelte';
 
   let {
     personId,
+    editedEntry,
+    persons = [],
     medications,
     archivedMedications,
     symptoms,
     lastAmount,
     onsubmit,
+    actions,
   }: {
-    /** The person the entry is for; unset while none is selected. */
-    personId: string | undefined;
-    /** The medications to offer, most used first; archived ones are left out by the caller. */
+    /** The person a new entry is for; unset while none is selected. Ignored when editing. */
+    personId?: string;
+    /**
+     * The entry to edit. The form then starts with its values, lets the person
+     * be changed among `persons`, and is neither cleared nor confirmed after
+     * saving: the caller closes it.
+     */
+    editedEntry?: Entry;
+    /** The persons an edited entry can be moved to. */
+    persons?: Person[];
+    /**
+     * The medications to offer, most used first. Archived ones are left out by
+     * the caller, except the one of an edited entry.
+     */
     medications: Medication[];
     /**
      * Archived medications: typing one's name offers it again with its own
      * unit, and saving restores it (ADR 0003).
      */
     archivedMedications: Medication[];
-    /** The symptoms to offer, most used first; archived ones are left out by the caller. */
+    /**
+     * The symptoms to offer, most used first. Archived ones are left out by
+     * the caller, except those of an edited entry.
+     */
     symptoms: Symptom[];
     /** The amount to pre-fill when a medication is chosen for a person. */
     lastAmount: (personId: string, medicationId: string) => Promise<number | undefined>;
     /** Persists the entry; a rejected ValidationError is shown in the form. */
     onsubmit: (entry: NewEntry) => Promise<unknown>;
+    /** Further buttons shown left of Speichern. */
+    actions?: Snippet;
   } = $props();
 
   /** How many medication and symptom chips are shown before searching or "weitere…". */
@@ -81,6 +103,32 @@
   let saved = $state(false);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   onDestroy(() => clearTimeout(savedTimer));
+
+  /** The person an edited entry is moved to. */
+  let editedPersonId = $state<string | undefined>();
+  /** The person the entry is for. */
+  const entryPersonId = $derived(editedEntry ? editedPersonId : personId);
+
+  /** Starts the form with the values of an entry to edit. */
+  function fill(entry: Entry) {
+    editedPersonId = entry.personId;
+    medicationId = entry.dose?.medicationId;
+    if (entry.dose?.amount !== undefined) amountText = formatDecimalInput(entry.dose.amount);
+    // Keeps the entry's amount instead of the person's last amount.
+    amountTyped = true;
+    symptomIds = [...entry.symptomIds];
+    if (entry.temperatureC !== undefined) temperatureText = formatDecimalInput(entry.temperatureC);
+    note = entry.note ?? '';
+    showNote = note !== '';
+    timeMode = 'custom';
+    maxDate = localIsoDate(new Date());
+    date = entry.date;
+    time = entry.time ?? '';
+    untimed = entry.time === null;
+  }
+  // The form edits its own copy; `editedEntry` only seeds it.
+  // svelte-ignore state_referenced_locally
+  if (editedEntry) fill(editedEntry);
 
   const uid = $props.id();
 
@@ -139,9 +187,10 @@
   // or medication changes, unless an amount was typed.
   $effect(() => {
     const id = medicationId ?? newMedication?.archivedId;
-    if (personId === undefined || id === undefined) return;
+    const person = entryPersonId;
+    if (person === undefined || id === undefined) return;
     let current = true;
-    lastAmount(personId, id).then(
+    lastAmount(person, id).then(
       (amount) => {
         if (current && !amountTyped) amountText = amount === undefined ? '' : formatDecimalInput(amount);
       },
@@ -314,6 +363,7 @@
 
   /** The entry the form describes, or a German message why it can't be built. */
   function buildEntry(): NewEntry | string {
+    const personId = entryPersonId;
     if (personId === undefined) return 'Bitte wähle zuerst eine Person aus.';
     const dose = buildDose();
     if (typeof dose === 'string') return dose;
@@ -345,9 +395,11 @@
     saving = true;
     try {
       await onsubmit(entry);
-      reset();
-      saved = true;
-      savedTimer = setTimeout(() => (saved = false), 3000);
+      if (!editedEntry) {
+        reset();
+        saved = true;
+        savedTimer = setTimeout(() => (saved = false), 3000);
+      }
     } catch (e) {
       error = errorMessage(e, 'Der Eintrag konnte nicht gespeichert werden.');
     } finally {
@@ -357,6 +409,18 @@
 </script>
 
 <form onsubmit={submit}>
+  {#if editedEntry}
+    <div class="field">
+      <span id="{uid}-person">Person</span>
+      <PersonChips
+        {persons}
+        selectedId={editedPersonId}
+        labelledby="{uid}-person"
+        onselect={(id) => (editedPersonId = id)}
+      />
+    </div>
+  {/if}
+
   <div class="field">
     <span id="{uid}-medication">Medikament</span>
     <input
@@ -519,6 +583,7 @@
 
   <div class="actions">
     <p class="saved" role="status">{saved ? 'Eintrag gespeichert.' : ''}</p>
+    {@render actions?.()}
     <button bind:this={submitButton} type="submit" class="filled" disabled={saving}>Speichern</button>
   </div>
 </form>

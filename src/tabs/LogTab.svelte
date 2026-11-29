@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import DoseStatusCard from '../lib/components/DoseStatusCard.svelte';
   import EntryForm from '../lib/components/EntryForm.svelte';
-  import { personColorCss } from '../lib/personColors';
+  import PersonChips from '../lib/components/PersonChips.svelte';
   import { useStore } from '../lib/store/context';
   import type {
     DoseStatusLine,
@@ -82,20 +82,7 @@
 {:else if persons}
   <section class="card">
     <h2 id="person-heading">Person</h2>
-    <div class="chips" role="radiogroup" aria-labelledby="person-heading">
-      {#each persons as person (person.id)}
-        <button
-          type="button"
-          class="chip"
-          role="radio"
-          aria-checked={person.id === selectedId}
-          onclick={() => choose(person.id)}
-        >
-          <span class="person-dot" style:background={personColorCss(person.color)}></span>
-          {person.name}
-        </button>
-      {/each}
-    </div>
+    <PersonChips {persons} {selectedId} labelledby="person-heading" onselect={choose} />
   </section>
 
   {#if doseStatus}
