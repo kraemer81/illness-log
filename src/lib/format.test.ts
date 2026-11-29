@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatAge,
   formatAmount,
+  formatCount,
   formatDayHeading,
   formatDecimalInput,
   formatEarliestNext,
@@ -156,5 +157,16 @@ describe('formatHours', () => {
     [72, '72 h'],
   ])('shows %d as %s', (hours, expected) => {
     expect(formatHours(hours)).toBe(expected);
+  });
+});
+
+describe('formatCount', () => {
+  it.each<[number, string, string, string]>([
+    [14, 'Medikament', 'Medikamente', '14 Medikamente'],
+    [1, 'Medikament', 'Medikamente', '1 Medikament'],
+    [1, 'Symptom', 'Symptome', '1 Symptom'],
+    [0, 'Symptom', 'Symptome', '0 Symptome'],
+  ])('counts %d as %s/%s: %s', (count, one, other, expected) => {
+    expect(formatCount(count, one, other)).toBe(expected);
   });
 });

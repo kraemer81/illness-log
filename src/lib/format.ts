@@ -101,3 +101,8 @@ export function formatEarliestNext(next: LocalDateTime, today: string): string {
 export function formatHours(hours: number): string {
   return `${formatDecimal(hours)} h`;
 }
+
+/** A count with the singular or plural noun, e.g. "1 Symptom", "14 Medikamente". */
+export function formatCount(count: number, one: string, other: string): string {
+  return `${count} ${count === 1 ? one : other}`;
+}

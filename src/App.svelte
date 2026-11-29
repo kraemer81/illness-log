@@ -12,6 +12,7 @@
   const store = useStore();
 
   let activeTab = $state<Tab>('log');
+  let settingsTab = $state<SettingsTab>();
 
   const themeSubscription = store
     .watchSettings()
@@ -51,12 +52,17 @@
     {:else if activeTab === 'history'}
       <HistoryTab />
     {:else}
-      <SettingsTab />
+      <SettingsTab bind:this={settingsTab} />
     {/if}
   </main>
 
   <UpdatePrompt />
-  <BottomNav bind:active={activeTab} />
+  <BottomNav
+    bind:active={activeTab}
+    onreselect={(tab) => {
+      if (tab === 'settings') settingsTab?.showMainPage();
+    }}
+  />
 </div>
 
 <style>

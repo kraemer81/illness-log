@@ -3,7 +3,19 @@
 </script>
 
 <script lang="ts">
-  let { active = $bindable() }: { active: Tab } = $props();
+  let {
+    active = $bindable(),
+    onreselect,
+  }: {
+    active: Tab;
+    /** Called when the already active tab is tapped again. */
+    onreselect?: (tab: Tab) => void;
+  } = $props();
+
+  function select(tab: Tab) {
+    if (tab === active) onreselect?.(tab);
+    else active = tab;
+  }
 
   // Icon paths: Material Icons (Apache License 2.0).
   const tabs: { id: Tab; label: string; icon: string }[] = [
@@ -31,7 +43,7 @@
       type="button"
       class:active={active === tab.id}
       aria-current={active === tab.id ? 'page' : undefined}
-      onclick={() => (active = tab.id)}
+      onclick={() => select(tab.id)}
     >
       <span class="indicator">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={tab.icon} /></svg>
