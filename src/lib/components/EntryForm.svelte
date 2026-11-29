@@ -19,6 +19,7 @@
   let {
     personId,
     medications,
+    archivedMedications,
     symptoms,
     lastAmount,
     onsubmit,
@@ -27,6 +28,11 @@
     personId: string | undefined;
     /** The medications to offer, most used first; archived ones are left out by the caller. */
     medications: Medication[];
+    /**
+     * Archived medications: typing one's name offers it again with its own
+     * unit, and saving restores it (ADR 0003).
+     */
+    archivedMedications: Medication[];
     /** The symptoms to offer, most used first; archived ones are left out by the caller. */
     symptoms: Symptom[];
     /** The amount to pre-fill when a medication is chosen for a person. */
@@ -40,8 +46,11 @@
 
   /** An existing medication, chosen by id. */
   let medicationId = $state<string | undefined>();
-  /** A medication typed in the search that is not in the catalog yet, with its unit. */
-  let newMedication = $state<{ name: string; unit?: Unit } | undefined>();
+  /**
+   * A medication typed in the search that is not offered: a new one with the
+   * unit still to choose, or an archived one with its own unit and id.
+   */
+  let newMedication = $state<{ name: string; unit?: Unit; archivedId?: string } | undefined>();
   let medicationQuery = $state('');
   let amountText = $state('');
   /** Whether the amount was typed rather than pre-filled; a typed amount is never replaced. */
@@ -121,12 +130,18 @@
     return newSymptoms.some((other) => nameKey(other) === nameKey(name)) ? undefined : name;
   });
 
+  /** The typed medication name if it belongs to an archived medication. */
+  const archivedToReuse = $derived(
+    medicationToCreate === undefined ? undefined : named(archivedMedications, medicationToCreate),
+  );
+
   // Pre-fills the amount this person got last time, again whenever the person
   // or medication changes, unless an amount was typed.
   $effect(() => {
-    if (personId === undefined || medicationId === undefined) return;
+    const id = medicationId ?? newMedication?.archivedId;
+    if (personId === undefined || id === undefined) return;
     let current = true;
-    lastAmount(personId, medicationId).then(
+    lastAmount(personId, id).then(
       (amount) => {
         if (current && !amountTyped) amountText = amount === undefined ? '' : formatDecimalInput(amount);
       },
@@ -158,7 +173,10 @@
 
   function createMedication(name: string) {
     medicationId = undefined;
-    newMedication = { name };
+    const archived = named(archivedMedications, name);
+    newMedication = archived
+      ? { name: archived.name, unit: archived.unit, archivedId: archived.id }
+      : { name };
     medicationQuery = '';
     clearAmount();
   }
@@ -353,7 +371,7 @@
     <div class="chips" role="group" aria-labelledby="{uid}-medication">
       {#if newMedication}
         <button type="button" class="chip" aria-pressed="true" onclick={removeNewMedication}>
-          {newMedication.name} (neu)
+          {newMedication.name} ({newMedication.archivedId ? 'archiviert' : 'neu'})
         </button>
       {/if}
       {#each shownMedications as item (item.id)}
@@ -369,13 +387,13 @@
       {#if medicationToCreate}
         {@const name = medicationToCreate}
         <button type="button" class="chip" onclick={() => createMedication(name)}>
-          + „{name}“ anlegen
+          {archivedToReuse ? `„${archivedToReuse.name}“ wieder verwenden` : `+ „${name}“ anlegen`}
         </button>
       {/if}
     </div>
   </div>
 
-  {#if newMedication}
+  {#if newMedication && !newMedication.archivedId}
     <div class="field">
       <span id="{uid}-unit">Einheit für „{newMedication.name}“</span>
       <div class="chips" role="radiogroup" aria-labelledby="{uid}-unit">

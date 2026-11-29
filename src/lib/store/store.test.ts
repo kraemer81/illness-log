@@ -6,10 +6,12 @@ import {
   ValidationError,
   type IllnessLogStore,
   type Medication,
+  type MedicationFields,
   type MedicationRef,
   type NewEntry,
   type Person,
   type PersonColor,
+  type Symptom,
 } from './store';
 
 let dbName: string;
@@ -128,6 +130,19 @@ describe('seed catalog', () => {
   });
 });
 
+/**
+ * Sets the minimum interval of a medication and keeps its other fields, like
+ * the Medikamente card does; `undefined` clears it.
+ */
+async function setMinInterval(medicationId: string, hours: number | undefined) {
+  const { name, unit } = (await store.listMedications()).find((m) => m.id === medicationId)!;
+  await store.updateMedication(medicationId, {
+    name,
+    unit,
+    ...(hours !== undefined && { minIntervalHours: hours }),
+  });
+}
+
 describe('minimum interval', () => {
   let ibuprofen: Medication;
 
@@ -144,41 +159,43 @@ describe('minimum interval', () => {
     store.close();
     store = await openIllnessLogStore(dbName, { now: () => clock });
 
-    await store.setMinInterval(ibuprofen.id, 6);
+    await setMinInterval(ibuprofen.id, 6);
     expect(await minIntervalOfIbuprofen()).toBe(6);
 
-    await store.setMinInterval(ibuprofen.id, 4.5);
+    await setMinInterval(ibuprofen.id, 4.5);
     const changed = (await store.listMedications()).find((m) => m.id === ibuprofen.id);
     expect(changed).toMatchObject({ minIntervalHours: 4.5, updatedAt: clock.toISOString() });
     expect(changed?.createdAt).toBe(ibuprofen.createdAt);
   });
 
   it('accepts up to 72 hours', async () => {
-    await store.setMinInterval(ibuprofen.id, 72);
+    await setMinInterval(ibuprofen.id, 72);
 
     expect(await minIntervalOfIbuprofen()).toBe(72);
   });
 
   it.each([0, -1, 72.5, Number.NaN, Number.POSITIVE_INFINITY])('rejects %d hours', async (hours) => {
-    await store.setMinInterval(ibuprofen.id, 6);
+    await setMinInterval(ibuprofen.id, 6);
 
-    await expect(store.setMinInterval(ibuprofen.id, hours)).rejects.toThrow(
+    await expect(setMinInterval(ibuprofen.id, hours)).rejects.toThrow(
       new ValidationError('Der Mindestabstand muss größer als 0 und höchstens 72 Stunden sein.'),
     );
     expect(await minIntervalOfIbuprofen()).toBe(6);
   });
 
   it('is removed when cleared', async () => {
-    await store.setMinInterval(ibuprofen.id, 6);
+    await setMinInterval(ibuprofen.id, 6);
 
-    await store.setMinInterval(ibuprofen.id, undefined);
+    await setMinInterval(ibuprofen.id, undefined);
 
     const medication = (await store.listMedications()).find((m) => m.id === ibuprofen.id);
     expect(medication).not.toHaveProperty('minIntervalHours');
   });
 
   it('rejects a medication that was deleted meanwhile', async () => {
-    await expect(store.setMinInterval('gone', 6)).rejects.toThrow(
+    await expect(
+      store.updateMedication('gone', { name: 'Ibuprofen', unit: 'mg', minIntervalHours: 6 }),
+    ).rejects.toThrow(
       new ValidationError('Dieses Medikament gibt es nicht mehr.'),
     );
   });
@@ -192,7 +209,7 @@ describe('minimum interval', () => {
       );
     await vi.waitFor(() => expect(seen).toEqual([undefined]));
 
-    await store.setMinInterval(ibuprofen.id, 8);
+    await setMinInterval(ibuprofen.id, 8);
 
     await vi.waitFor(() => expect(seen.at(-1)).toBe(8));
     subscription.unsubscribe();
@@ -946,7 +963,7 @@ describe('entries', () => {
 
     describe('earliest next dose', () => {
       it('is the dose time plus the minimum interval, as local date and time', async () => {
-        await store.setMinInterval(ibuprofen.id, 6);
+        await setMinInterval(ibuprofen.id, 6);
         await give({ time: '08:15' });
 
         const [line] = await store.listDoseStatus(mia.id);
@@ -955,7 +972,7 @@ describe('entries', () => {
       });
 
       it('can fall on a later day and takes decimal hours', async () => {
-        await store.setMinInterval(ibuprofen.id, 30.5);
+        await setMinInterval(ibuprofen.id, 30.5);
         await give({ date: '2026-11-27', time: '22:00' });
 
         const [line] = await store.listDoseStatus(mia.id);
@@ -964,7 +981,7 @@ describe('entries', () => {
       });
 
       it('rounds up to the next full minute', async () => {
-        await store.setMinInterval(ibuprofen.id, 0.17);
+        await setMinInterval(ibuprofen.id, 0.17);
         await give({ time: '09:50' });
 
         const [line] = await store.listDoseStatus(mia.id);
@@ -973,7 +990,7 @@ describe('entries', () => {
       });
 
       it('is only shown while it lies in the future', async () => {
-        await store.setMinInterval(ibuprofen.id, 4);
+        await setMinInterval(ibuprofen.id, 4);
         await give({ time: '06:30' });
 
         clock = new Date('2026-11-28T10:29:00');
@@ -997,7 +1014,7 @@ describe('entries', () => {
       });
 
       it('is never shown for an untimed dose', async () => {
-        await store.setMinInterval(ibuprofen.id, 6);
+        await setMinInterval(ibuprofen.id, 6);
         await give({ time: null });
 
         const [line] = await store.listDoseStatus(mia.id);
@@ -1007,18 +1024,18 @@ describe('entries', () => {
       });
 
       it('follows a changed or cleared minimum interval', async () => {
-        await store.setMinInterval(ibuprofen.id, 6);
+        await setMinInterval(ibuprofen.id, 6);
         await give({ time: '08:00' });
 
-        await store.setMinInterval(ibuprofen.id, 8);
+        await setMinInterval(ibuprofen.id, 8);
         expect((await store.listDoseStatus(mia.id))[0]?.earliestNext?.time).toBe('16:00');
 
-        await store.setMinInterval(ibuprofen.id, undefined);
+        await setMinInterval(ibuprofen.id, undefined);
         expect((await store.listDoseStatus(mia.id))[0]).not.toHaveProperty('earliestNext');
       });
 
       it('does not stop a dose from being saved before it', async () => {
-        await store.setMinInterval(ibuprofen.id, 6);
+        await setMinInterval(ibuprofen.id, 6);
         await give({ time: '08:00' });
 
         await give({ time: '09:00' });
@@ -1092,5 +1109,417 @@ describe('entries', () => {
     await vi.waitFor(() => expect(seen).toEqual([0, 1]));
 
     subscription.unsubscribe();
+  });
+});
+
+describe('catalog maintenance', () => {
+  /** The store's clock; tests move it forward explicitly. */
+  let clock: Date;
+  let mia: Person;
+  let ibuprofen: Medication;
+  let paracetamol: Medication;
+  let symptomIds: Record<string, string>;
+
+  beforeEach(async () => {
+    clock = new Date('2026-11-28T10:00:00');
+    store.close();
+    store = await openIllnessLogStore(dbName, { now: () => clock });
+    mia = await store.addPerson({ name: 'Mia' });
+    const medications = await store.listMedications();
+    ibuprofen = medications.find((m) => m.name === 'Ibuprofen')!;
+    paracetamol = medications.find((m) => m.name === 'Paracetamol')!;
+    symptomIds = Object.fromEntries((await store.listSymptoms()).map((s) => [s.name, s.id]));
+    clock = new Date('2026-11-28T11:00:00');
+  });
+
+  /** An entry for Mia today at 09:30 with `fields` on top. */
+  function entry(fields: Partial<NewEntry>): NewEntry {
+    return { personId: mia.id, date: '2026-11-28', time: '09:30', symptoms: [], ...fields };
+  }
+
+  /** Logs a dose of `medication` for Mia. */
+  function give(medication: MedicationRef, amount?: number) {
+    return store.addEntry(
+      entry({ dose: { medication, ...(amount !== undefined && { amount }) } }),
+    );
+  }
+
+  /** Logs an entry for Mia with the seeded symptoms `names`. */
+  function report(...names: string[]) {
+    return store.addEntry(entry({ symptoms: names.map((name) => ({ id: symptomIds[name]! })) }));
+  }
+
+  async function medicationNamed(name: string): Promise<Medication | undefined> {
+    return (await store.listMedications()).find((m) => m.name === name);
+  }
+
+  async function symptomNamed(name: string): Promise<Symptom | undefined> {
+    return (await store.listSymptoms()).find((s) => s.name === name);
+  }
+
+  /** The entries of the history, newest first. */
+  async function historyEntries() {
+    return (await store.listHistory()).flatMap((day) => day.entries);
+  }
+
+  describe('renaming', () => {
+    it('renames a medication, trims the name and refreshes updatedAt', async () => {
+      await store.updateMedication(ibuprofen.id, { name: '  Nurofen ', unit: 'mg' });
+
+      expect(await medicationNamed('Nurofen')).toEqual({
+        ...ibuprofen,
+        name: 'Nurofen',
+        updatedAt: clock.toISOString(),
+      });
+    });
+
+    it('renames a symptom and refreshes updatedAt', async () => {
+      await store.updateSymptom(symptomIds.Bauchweh!, { name: 'Bauchschmerzen' });
+
+      expect(await symptomNamed('Bauchschmerzen')).toMatchObject({
+        id: symptomIds.Bauchweh,
+        updatedAt: clock.toISOString(),
+      });
+      expect(await symptomNamed('Bauchweh')).toBeUndefined();
+    });
+
+    it('lets entries show the new name', async () => {
+      await store.addEntry(
+        entry({ dose: { medication: { id: ibuprofen.id } }, symptoms: [{ id: symptomIds.Husten! }] }),
+      );
+
+      await store.updateMedication(ibuprofen.id, { name: 'Nurofen', unit: 'mg' });
+      await store.updateSymptom(symptomIds.Husten!, { name: 'Reizhusten' });
+
+      const [shown] = await historyEntries();
+      expect(shown?.medication?.name).toBe('Nurofen');
+      expect(shown?.symptoms.map((s) => s.name)).toEqual(['Reizhusten']);
+    });
+
+    it('lets an item keep its own name in a different case', async () => {
+      await store.updateMedication(ibuprofen.id, { name: 'IBUPROFEN', unit: 'mg' });
+      await store.updateSymptom(symptomIds.Fieber!, { name: 'fieber' });
+
+      expect(await medicationNamed('IBUPROFEN')).toBeDefined();
+      expect(await symptomNamed('fieber')).toBeDefined();
+    });
+
+    it('rejects the name of another medication regardless of case and suggests merging', async () => {
+      await expect(
+        store.updateMedication(ibuprofen.id, { name: 'paracetamol', unit: 'mg' }),
+      ).rejects.toThrow(
+        new ValidationError(
+          'Es gibt bereits ein Medikament „Paracetamol“. Sind beide dasselbe, führe sie zusammen.',
+        ),
+      );
+      expect(await medicationNamed('Ibuprofen')).toEqual(ibuprofen);
+    });
+
+    it('rejects the name of another symptom regardless of case and suggests merging', async () => {
+      await expect(
+        store.updateSymptom(symptomIds.Bauchweh!, { name: 'ÜBELKEIT' }),
+      ).rejects.toThrow(
+        new ValidationError(
+          'Es gibt bereits ein Symptom „Übelkeit“. Sind beide dasselbe, führe sie zusammen.',
+        ),
+      );
+    });
+
+    it('allows a symptom to take the name of a medication', async () => {
+      await store.updateSymptom(symptomIds.Fieber!, { name: 'Ibuprofen' });
+
+      expect(await symptomNamed('Ibuprofen')).toBeDefined();
+    });
+
+    it.each([
+      ['   ', 'Bitte gib einen Namen ein.'],
+      ['x'.repeat(61), 'Der Name darf höchstens 60 Zeichen lang sein.'],
+    ])('rejects the name %j', async (name, message) => {
+      await expect(store.updateMedication(ibuprofen.id, { name, unit: 'mg' })).rejects.toThrow(
+        new ValidationError(message),
+      );
+      await expect(store.updateSymptom(symptomIds.Fieber!, { name })).rejects.toThrow(
+        new ValidationError(message),
+      );
+    });
+
+    it('rejects a symptom that was deleted meanwhile', async () => {
+      await expect(store.updateSymptom('gone', { name: 'Fieber' })).rejects.toThrow(
+        new ValidationError('Dieses Symptom gibt es nicht mehr.'),
+      );
+    });
+  });
+
+  describe('unit', () => {
+    it('can be changed while no dose uses the medication', async () => {
+      await store.addEntry(entry({ symptoms: [{ id: symptomIds.Fieber! }] }));
+
+      await store.updateMedication(ibuprofen.id, { name: 'Ibuprofen', unit: 'ml' });
+
+      expect((await medicationNamed('Ibuprofen'))?.unit).toBe('ml');
+    });
+
+    it('cannot be changed once a dose uses the medication', async () => {
+      await give({ id: ibuprofen.id }, 150);
+
+      await expect(
+        store.updateMedication(ibuprofen.id, { name: 'Ibuprofen', unit: 'ml' }),
+      ).rejects.toThrow(
+        new ValidationError(
+          'Die Einheit von „Ibuprofen“ lässt sich nicht mehr ändern, weil schon Gaben damit erfasst sind.',
+        ),
+      );
+      expect(await medicationNamed('Ibuprofen')).toEqual(ibuprofen);
+    });
+
+    it('does not stop renaming a medication in use', async () => {
+      await give({ id: ibuprofen.id }, 150);
+
+      await store.updateMedication(ibuprofen.id, { name: 'Nurofen', unit: 'mg' });
+
+      expect((await medicationNamed('Nurofen'))?.unit).toBe('mg');
+    });
+
+    it('must be one of the units', async () => {
+      const fields = { name: 'Ibuprofen', unit: 'Löffel' } as unknown as MedicationFields;
+
+      await expect(store.updateMedication(ibuprofen.id, fields)).rejects.toThrow(
+        new ValidationError('Bitte wähle eine Einheit.'),
+      );
+    });
+  });
+
+  describe('deleting', () => {
+    it('removes an unused medication or symptom and reports it as deleted', async () => {
+      expect(await store.deleteMedication(ibuprofen.id)).toBe('deleted');
+      expect(await store.deleteSymptom(symptomIds.Fieber!)).toBe('deleted');
+
+      expect(await medicationNamed('Ibuprofen')).toBeUndefined();
+      expect(await symptomNamed('Fieber')).toBeUndefined();
+    });
+
+    it('archives a medication a dose uses and reports it as archived', async () => {
+      await give({ id: ibuprofen.id }, 150);
+
+      expect(await store.deleteMedication(ibuprofen.id)).toBe('archived');
+
+      expect(await medicationNamed('Ibuprofen')).toEqual({
+        ...ibuprofen,
+        archived: true,
+        updatedAt: clock.toISOString(),
+      });
+    });
+
+    it('archives a symptom an entry uses and reports it as archived', async () => {
+      await report('Husten', 'Fieber');
+
+      expect(await store.deleteSymptom(symptomIds.Fieber!)).toBe('archived');
+
+      expect((await symptomNamed('Fieber'))?.archived).toBe(true);
+    });
+
+    it('no longer offers an archived item as a suggestion', async () => {
+      await store.addEntry(
+        entry({ dose: { medication: { id: ibuprofen.id } }, symptoms: [{ id: symptomIds.Husten! }] }),
+      );
+
+      await store.deleteMedication(ibuprofen.id);
+      await store.deleteSymptom(symptomIds.Husten!);
+
+      const suggestions = await store.listSuggestions(mia.id);
+      expect(suggestions.medications.map((m) => m.name)).toEqual(['Paracetamol']);
+      expect(suggestions.symptoms.map((s) => s.name)).not.toContain('Husten');
+    });
+
+    it('still shows an archived item in the history', async () => {
+      await store.addEntry(
+        entry({ dose: { medication: { id: ibuprofen.id } }, symptoms: [{ id: symptomIds.Husten! }] }),
+      );
+
+      await store.deleteMedication(ibuprofen.id);
+      await store.deleteSymptom(symptomIds.Husten!);
+
+      const [shown] = await historyEntries();
+      expect(shown?.medication?.name).toBe('Ibuprofen');
+      expect(shown?.symptoms.map((s) => s.name)).toEqual(['Husten']);
+    });
+
+    it('rejects an item that was deleted meanwhile', async () => {
+      await expect(store.deleteMedication('gone')).rejects.toThrow(
+        new ValidationError('Dieses Medikament gibt es nicht mehr.'),
+      );
+      await expect(store.deleteSymptom('gone')).rejects.toThrow(
+        new ValidationError('Dieses Symptom gibt es nicht mehr.'),
+      );
+    });
+
+    it('removes an archived item once no entry uses it any more', async () => {
+      const given = await give({ id: ibuprofen.id });
+      await store.deleteMedication(ibuprofen.id);
+      await store.deletePerson(given.personId);
+
+      expect(await store.deleteMedication(ibuprofen.id)).toBe('deleted');
+      expect(await medicationNamed('Ibuprofen')).toBeUndefined();
+    });
+  });
+
+  describe('archived items', () => {
+    beforeEach(async () => {
+      await store.addEntry(
+        entry({ dose: { medication: { id: ibuprofen.id } }, symptoms: [{ id: symptomIds.Husten! }] }),
+      );
+      await store.deleteMedication(ibuprofen.id);
+      await store.deleteSymptom(symptomIds.Husten!);
+      clock = new Date('2026-11-28T12:00:00');
+    });
+
+    it('can be restored and are offered as suggestions again', async () => {
+      await store.restoreMedication(ibuprofen.id);
+      await store.restoreSymptom(symptomIds.Husten!);
+
+      expect(await medicationNamed('Ibuprofen')).toEqual({
+        ...ibuprofen,
+        updatedAt: clock.toISOString(),
+      });
+      expect((await symptomNamed('Husten'))?.archived).toBe(false);
+      const suggestions = await store.listSuggestions(mia.id);
+      expect(suggestions.medications[0]?.name).toBe('Ibuprofen');
+      expect(suggestions.symptoms[0]?.name).toBe('Husten');
+    });
+
+    it('reject restoring an item that was deleted meanwhile', async () => {
+      await expect(store.restoreMedication('gone')).rejects.toThrow(
+        new ValidationError('Dieses Medikament gibt es nicht mehr.'),
+      );
+      await expect(store.restoreSymptom('gone')).rejects.toThrow(
+        new ValidationError('Dieses Symptom gibt es nicht mehr.'),
+      );
+    });
+
+    it('are reused and restored when their name is typed while logging', async () => {
+      const saved = await store.addEntry(
+        entry({
+          dose: { medication: { name: 'ibuprofen', unit: 'mg' } },
+          symptoms: [{ name: 'HUSTEN' }],
+        }),
+      );
+
+      expect(saved.dose?.medicationId).toBe(ibuprofen.id);
+      expect(saved.symptomIds).toEqual([symptomIds.Husten]);
+      expect(await medicationNamed('Ibuprofen')).toMatchObject({
+        archived: false,
+        updatedAt: clock.toISOString(),
+      });
+      expect((await symptomNamed('Husten'))?.archived).toBe(false);
+    });
+
+    it('stay archived when the entry with their typed name is rejected', async () => {
+      await expect(
+        store.addEntry(
+          entry({ dose: { medication: { name: 'Ibuprofen', unit: 'ml' } }, symptoms: [{ name: 'Husten' }] }),
+        ),
+      ).rejects.toThrow(ValidationError);
+
+      expect((await medicationNamed('Ibuprofen'))?.archived).toBe(true);
+      expect((await symptomNamed('Husten'))?.archived).toBe(true);
+    });
+  });
+
+  describe('merging', () => {
+    it('moves every dose of a medication to another with the same unit and deletes it', async () => {
+      const ben = await store.addPerson({ name: 'Ben' });
+      const typo = await give({ name: 'IBU', unit: 'mg' }, 100);
+      const other = await store.addEntry({
+        ...entry({ dose: { medication: { name: 'IBU', unit: 'mg' } } }),
+        personId: ben.id,
+      });
+      const kept = await give({ id: paracetamol.id }, 250);
+      const ibu = (await medicationNamed('IBU'))!;
+
+      await store.mergeMedication(ibu.id, ibuprofen.id);
+
+      expect(await medicationNamed('IBU')).toBeUndefined();
+      const byId = new Map((await historyEntries()).map((e) => [e.id, e]));
+      expect(byId.get(typo.id)).toMatchObject({
+        dose: { medicationId: ibuprofen.id, amount: 100 },
+        updatedAt: clock.toISOString(),
+      });
+      expect(byId.get(other.id)?.dose).toEqual({ medicationId: ibuprofen.id });
+      expect(byId.get(kept.id)).toMatchObject({
+        dose: { medicationId: paracetamol.id, amount: 250 },
+        updatedAt: kept.updatedAt,
+      });
+      expect(await store.lastAmount(mia.id, ibuprofen.id)).toBe(100);
+    });
+
+    it('rejects merging medications with different units and changes nothing', async () => {
+      await give({ name: 'Ibuprofen Saft', unit: 'ml' }, 5);
+      const syrup = (await medicationNamed('Ibuprofen Saft'))!;
+      const before = [await store.listMedications(), await store.listHistory()];
+
+      await expect(store.mergeMedication(syrup.id, ibuprofen.id)).rejects.toThrow(
+        new ValidationError(
+          '„Ibuprofen Saft“ (ml) und „Ibuprofen“ (mg) haben verschiedene Einheiten und lassen sich nicht zusammenführen.',
+        ),
+      );
+      expect([await store.listMedications(), await store.listHistory()]).toEqual(before);
+    });
+
+    it('moves every entry of a symptom to another and deletes it', async () => {
+      const both = await report('Bauchweh', 'Fieber', 'Übelkeit');
+      const only = await report('Husten', 'Übelkeit');
+      const neither = await report('Fieber');
+
+      await store.mergeSymptom(symptomIds.Übelkeit!, symptomIds.Bauchweh!);
+
+      expect(await symptomNamed('Übelkeit')).toBeUndefined();
+      const byId = new Map((await historyEntries()).map((e) => [e.id, e]));
+      expect(byId.get(both.id)?.symptomIds).toEqual([symptomIds.Bauchweh, symptomIds.Fieber]);
+      expect(byId.get(only.id)).toMatchObject({
+        symptomIds: [symptomIds.Husten, symptomIds.Bauchweh],
+        updatedAt: clock.toISOString(),
+      });
+      expect(byId.get(neither.id)?.updatedAt).toBe(neither.updatedAt);
+    });
+
+    it('restores an archived target when the merged item was still offered', async () => {
+      await give({ id: ibuprofen.id });
+      await store.deleteMedication(ibuprofen.id);
+      await give({ name: 'IBU', unit: 'mg' });
+      const ibu = (await medicationNamed('IBU'))!;
+
+      await store.mergeMedication(ibu.id, ibuprofen.id);
+
+      expect((await medicationNamed('Ibuprofen'))?.archived).toBe(false);
+    });
+
+    it('keeps an archived target archived when the merged item was archived too', async () => {
+      await report('Bauchweh', 'Übelkeit');
+      await store.deleteSymptom(symptomIds.Bauchweh!);
+      await store.deleteSymptom(symptomIds.Übelkeit!);
+
+      await store.mergeSymptom(symptomIds.Übelkeit!, symptomIds.Bauchweh!);
+
+      expect((await symptomNamed('Bauchweh'))?.archived).toBe(true);
+    });
+
+    it('rejects merging an item with itself', async () => {
+      await expect(store.mergeMedication(ibuprofen.id, ibuprofen.id)).rejects.toThrow(
+        new ValidationError('Ein Medikament lässt sich nicht mit sich selbst zusammenführen.'),
+      );
+      await expect(store.mergeSymptom(symptomIds.Fieber!, symptomIds.Fieber!)).rejects.toThrow(
+        new ValidationError('Ein Symptom lässt sich nicht mit sich selbst zusammenführen.'),
+      );
+    });
+
+    it('rejects an item that was deleted meanwhile', async () => {
+      await expect(store.mergeMedication('gone', ibuprofen.id)).rejects.toThrow(
+        new ValidationError('Dieses Medikament gibt es nicht mehr.'),
+      );
+      await expect(store.mergeSymptom(symptomIds.Fieber!, 'gone')).rejects.toThrow(
+        new ValidationError('Dieses Symptom gibt es nicht mehr.'),
+      );
+      expect(await symptomNamed('Fieber')).toBeDefined();
+    });
   });
 });

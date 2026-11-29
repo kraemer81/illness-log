@@ -4,6 +4,7 @@ import Dexie, {
   type Observable,
   type Observer,
   type Subscription,
+  type Table,
 } from 'dexie';
 import {
   addDays,
@@ -19,6 +20,7 @@ import {
   SEED_MEDICATIONS,
   SEED_SYMPTOMS,
   UNIT_LABELS,
+  UNITS,
   ValidationError,
   validName,
   type PersonColor,
@@ -88,6 +90,18 @@ export interface Symptom extends RecordMeta {
   name: string;
   archived: boolean;
 }
+
+/** The editable fields of a medication; a missing minimum interval is removed. */
+export type MedicationFields = Pick<Medication, 'name' | 'unit' | 'minIntervalHours'>;
+
+/** The editable fields of a symptom. */
+export type SymptomFields = Pick<Symptom, 'name'>;
+
+/**
+ * What deleting a catalog item did: an item entries still use is archived, so
+ * no history is lost; an unused one is deleted.
+ */
+export type CatalogDeletion = 'archived' | 'deleted';
 
 /** The medication part of an entry. */
 export interface Dose {
@@ -285,11 +299,37 @@ export interface IllnessLogStore {
   /** Emits the catalog and again after every change. */
   watchCatalog(): Observable<Catalog>;
   /**
-   * Sets the medication's minimum interval in hours (> 0, at most 72, decimals
-   * allowed), or removes it when `hours` is `undefined`. Rejects with a German
-   * `ValidationError`.
+   * Replaces the medication's editable fields; entries follow a new name.
+   * Rejects with a German `ValidationError` a name another medication has
+   * (regardless of case), a minimum interval outside > 0 to 72 hours, and a
+   * changed unit while any dose uses the medication.
    */
-  setMinInterval(medicationId: string, hours: number | undefined): Promise<void>;
+  updateMedication(id: string, medication: MedicationFields): Promise<void>;
+  /**
+   * Replaces the symptom's editable fields; entries follow a new name. Rejects
+   * a name another symptom has, regardless of case.
+   */
+  updateSymptom(id: string, symptom: SymptomFields): Promise<void>;
+  /** Archives the medication while any dose uses it, else deletes it; reports which. */
+  deleteMedication(id: string): Promise<CatalogDeletion>;
+  /** Archives the symptom while any entry uses it, else deletes it; reports which. */
+  deleteSymptom(id: string): Promise<CatalogDeletion>;
+  /** Offers an archived medication as a suggestion again. */
+  restoreMedication(id: string): Promise<void>;
+  /** Offers an archived symptom as a suggestion again. */
+  restoreSymptom(id: string): Promise<void>;
+  /**
+   * Moves every dose of the source medication to the target and deletes the
+   * source, all at once. Rejects medications with different units. An
+   * archived target is restored unless the source was archived too.
+   */
+  mergeMedication(sourceId: string, targetId: string): Promise<void>;
+  /**
+   * Moves every entry of the source symptom to the target and deletes the
+   * source, all at once. An entry that had both keeps the target once. An
+   * archived target is restored unless the source was archived too.
+   */
+  mergeSymptom(sourceId: string, targetId: string): Promise<void>;
   /** The catalog items to offer when logging for this person. */
   listSuggestions(personId: string): Promise<Suggestions>;
   /** Emits the suggestions like `listSuggestions` and again after every change. */
@@ -325,6 +365,19 @@ export interface IllnessLogStore {
 }
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'de');
+
+/** The tables of the catalog, one per kind of item. */
+type CatalogKind = 'medications' | 'symptoms';
+
+/** The German name of one item of a kind; both are neuter ("ein", "dieses"). */
+const KIND_NAME: Record<CatalogKind, string> = {
+  medications: 'Medikament',
+  symptoms: 'Symptom',
+};
+
+/** Why a catalog item can't be changed: it was deleted meanwhile. */
+const deletedMeanwhile = (kind: CatalogKind) =>
+  new ValidationError(`Dieses ${KIND_NAME[kind]} gibt es nicht mehr.`);
 
 /**
  * Display order of entries: newest day first; within a day untimed entries
@@ -524,14 +577,15 @@ export async function openIllnessLogStore(
 
   /**
    * The id of the referenced medication. A new name reuses the medication of
-   * that name regardless of case, else it is added. A reused medication must
-   * have the typed unit, so an amount never changes its meaning. Must run
-   * inside a transaction that includes the medications table.
+   * that name regardless of case and restores it if archived, else it is
+   * added. A reused medication must have the typed unit, so an amount never
+   * changes its meaning. Must run inside a transaction that includes the
+   * medications table.
    */
   async function resolveMedication(ref: MedicationRef): Promise<string> {
     if ('id' in ref) {
       if (!(await db.medications.get(ref.id))) {
-        throw new ValidationError('Dieses Medikament gibt es nicht mehr.');
+        throw deletedMeanwhile('medications');
       }
       return ref.id;
     }
@@ -542,7 +596,10 @@ export async function openIllnessLogStore(
         `„${existing.name}“ gibt es schon mit der Einheit ${UNIT_LABELS[existing.unit].one}.`,
       );
     }
-    if (existing) return existing.id;
+    if (existing) {
+      await restore('medications', existing.id);
+      return existing.id;
+    }
     const row: Medication = { ...newMeta(now()), name: ref.name, unit: ref.unit, archived: false };
     await db.medications.add(row);
     return row.id;
@@ -550,8 +607,8 @@ export async function openIllnessLogStore(
 
   /**
    * The id of the referenced symptom. A new name reuses the symptom of that
-   * name regardless of case, else it is added. Must run inside a transaction
-   * that includes the symptoms table.
+   * name regardless of case and restores it if archived, else it is added.
+   * Must run inside a transaction that includes the symptoms table.
    */
   async function resolveSymptom(ref: SymptomRef): Promise<string> {
     if ('id' in ref) {
@@ -562,10 +619,115 @@ export async function openIllnessLogStore(
     }
     const key = nameKey(ref.name);
     const existing = await db.symptoms.filter((s) => nameKey(s.name) === key).first();
-    if (existing) return existing.id;
+    if (existing) {
+      await restore('symptoms', existing.id);
+      return existing.id;
+    }
     const row: Symptom = { ...newMeta(now()), name: ref.name, archived: false };
     await db.symptoms.add(row);
     return row.id;
+  }
+
+  /** The table of one kind of catalog item. */
+  function catalogTable(kind: CatalogKind): Table<Medication | Symptom, string> {
+    return db.table(kind);
+  }
+
+  /**
+   * Rejects `name` if another item of the same kind has it regardless of case,
+   * suggesting to merge instead. Must run inside a transaction that includes
+   * that kind's table.
+   */
+  async function rejectNameClash(kind: CatalogKind, name: string, ownId: string): Promise<void> {
+    const key = nameKey(name);
+    const clash = await catalogTable(kind)
+      .filter((item) => item.id !== ownId && nameKey(item.name) === key)
+      .first();
+    if (clash) {
+      throw new ValidationError(
+        `Es gibt bereits ein ${KIND_NAME[kind]} „${clash.name}“. Sind beide dasselbe, führe sie zusammen.`,
+      );
+    }
+  }
+
+  /**
+   * Whether any entry references the catalog item. Must run inside a
+   * transaction that includes the entries table.
+   */
+  async function isInUse(kind: CatalogKind, id: string): Promise<boolean> {
+    const index = kind === 'medications' ? 'dose.medicationId' : 'symptomIds';
+    return (await db.entries.where(index).equals(id).count()) > 0;
+  }
+
+  /**
+   * Takes the catalog item out of the archive. Must run inside a transaction
+   * that includes that kind's table.
+   */
+  async function restore(kind: CatalogKind, id: string): Promise<void> {
+    const item = await catalogTable(kind).get(id);
+    if (!item) throw deletedMeanwhile(kind);
+    if (item.archived) {
+      await catalogTable(kind).update(id, { archived: false, updatedAt: now().toISOString() });
+    }
+  }
+
+  /**
+   * Moves every reference from the source catalog item to the target and
+   * deletes the source. An archived target is restored unless the source was
+   * archived too.
+   */
+  async function merge(kind: CatalogKind, sourceId: string, targetId: string): Promise<void> {
+    const table = catalogTable(kind);
+    await db.transaction('rw', table, db.entries, async () => {
+      if (sourceId === targetId) {
+        throw new ValidationError(
+          `Ein ${KIND_NAME[kind]} lässt sich nicht mit sich selbst zusammenführen.`,
+        );
+      }
+      const [source, target] = await Promise.all([table.get(sourceId), table.get(targetId)]);
+      if (!source || !target) throw deletedMeanwhile(kind);
+      const updatedAt = now().toISOString();
+      if (kind === 'medications') {
+        const [from, to] = [source as Medication, target as Medication];
+        // Amounts in different units must never be mixed.
+        if (from.unit !== to.unit) {
+          throw new ValidationError(
+            `„${from.name}“ (${UNIT_LABELS[from.unit].one}) und „${to.name}“ (${UNIT_LABELS[to.unit].one}) haben verschiedene Einheiten und lassen sich nicht zusammenführen.`,
+          );
+        }
+        await db.entries
+          .where('dose.medicationId')
+          .equals(sourceId)
+          .modify((e) => {
+            e.dose!.medicationId = targetId;
+            e.updatedAt = updatedAt;
+          });
+      } else {
+        await db.entries
+          .where('symptomIds')
+          .equals(sourceId)
+          .modify((e) => {
+            e.symptomIds = [...new Set(e.symptomIds.map((id) => (id === sourceId ? targetId : id)))];
+            e.updatedAt = updatedAt;
+          });
+      }
+      // The merged item stays offered if either of the two was.
+      if (!source.archived) await restore(kind, targetId);
+      await table.delete(sourceId);
+    });
+  }
+
+  async function deleteCatalogItem(kind: CatalogKind, id: string): Promise<CatalogDeletion> {
+    const table = catalogTable(kind);
+    return db.transaction('rw', table, db.entries, async () => {
+      if (!(await table.get(id))) throw deletedMeanwhile(kind);
+      if (!(await isInUse(kind, id))) {
+        await table.delete(id);
+        return 'deleted';
+      }
+      await table.update(id, { archived: true, updatedAt: now().toISOString() });
+      return 'archived';
+    });
   }
 
   /** The first palette color no person uses, else the first color. */
@@ -723,19 +885,66 @@ export async function openIllnessLogStore(
       });
     },
 
-    async setMinInterval(medicationId, hours) {
+    async updateMedication(id, medication) {
+      const name = validName(medication.name);
+      if (!UNITS.includes(medication.unit)) throw new ValidationError('Bitte wähle eine Einheit.');
+      const hours = medication.minIntervalHours;
       const error = hours === undefined ? undefined : minIntervalError(hours);
       if (error) throw new ValidationError(error);
-      await db.transaction('rw', db.medications, async () => {
-        const current = await db.medications.get(medicationId);
-        if (!current) throw new ValidationError('Dieses Medikament gibt es nicht mehr.');
-        const { minIntervalHours: _, ...unchanged } = current;
+      await db.transaction('rw', db.medications, db.entries, async () => {
+        const current = await db.medications.get(id);
+        if (!current) throw deletedMeanwhile('medications');
+        await rejectNameClash('medications', name, id);
+        // A recorded amount must never change its meaning.
+        if (medication.unit !== current.unit && (await isInUse('medications', id))) {
+          throw new ValidationError(
+            `Die Einheit von „${current.name}“ lässt sich nicht mehr ändern, weil schon Gaben damit erfasst sind.`,
+          );
+        }
         await db.medications.put({
-          ...unchanged,
+          id,
+          createdAt: current.createdAt,
           updatedAt: now().toISOString(),
+          name,
+          unit: medication.unit,
           ...(hours !== undefined && { minIntervalHours: hours }),
+          archived: current.archived,
         });
       });
+    },
+
+    async updateSymptom(id, symptom) {
+      const name = validName(symptom.name);
+      await db.transaction('rw', db.symptoms, async () => {
+        const current = await db.symptoms.get(id);
+        if (!current) throw deletedMeanwhile('symptoms');
+        await rejectNameClash('symptoms', name, id);
+        await db.symptoms.put({ ...current, updatedAt: now().toISOString(), name });
+      });
+    },
+
+    deleteMedication(id) {
+      return deleteCatalogItem('medications', id);
+    },
+
+    deleteSymptom(id) {
+      return deleteCatalogItem('symptoms', id);
+    },
+
+    async restoreMedication(id) {
+      await db.transaction('rw', db.medications, () => restore('medications', id));
+    },
+
+    async restoreSymptom(id) {
+      await db.transaction('rw', db.symptoms, () => restore('symptoms', id));
+    },
+
+    mergeMedication(sourceId, targetId) {
+      return merge('medications', sourceId, targetId);
+    },
+
+    mergeSymptom(sourceId, targetId) {
+      return merge('symptoms', sourceId, targetId);
     },
 
     listSuggestions: readSuggestions,

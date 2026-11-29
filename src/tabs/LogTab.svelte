@@ -24,6 +24,8 @@
   /** The catalog without archived items, offered while no person is selected. */
   let medications = $state<Medication[]>([]);
   let symptoms = $state<Symptom[]>([]);
+  /** Archived medications, which typing their name brings back. */
+  let archivedMedications = $state<Medication[]>([]);
   /** The catalog items to offer for the selected person, most used first. */
   let suggestions = $state<Suggestions | undefined>();
   /** The selected person's dose status; unset until read, so the hint doesn't flash. */
@@ -35,6 +37,7 @@
     store.watchSettings().subscribe((settings) => (lastPersonId = settings.lastPersonId)),
     store.watchCatalog().subscribe((catalog) => {
       medications = catalog.medications.filter((m) => !m.archived);
+      archivedMedications = catalog.medications.filter((m) => m.archived);
       symptoms = catalog.symptoms.filter((s) => !s.archived);
     }),
   ];
@@ -105,6 +108,7 @@
       bind:this={entryForm}
       personId={selectedId}
       medications={suggestions?.medications ?? medications}
+      {archivedMedications}
       symptoms={suggestions?.symptoms ?? symptoms}
       lastAmount={store.lastAmount}
       onsubmit={store.addEntry}

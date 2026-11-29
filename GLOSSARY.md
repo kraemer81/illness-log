@@ -59,7 +59,7 @@ _UI:_ Menge (vorbefüllt).
 
 ### Archived
 
-A catalog item that is still referenced by entries but no longer offered as a suggestion. Deleting a referenced item archives it; deleting an unreferenced item removes it.
+A catalog item that is still referenced by entries but no longer offered as a suggestion. Deleting a referenced item archives it; deleting an unreferenced item removes it. An archived item still shows in the history, is restored on request, and is also restored when its exact name is typed while logging or when an item still offered is merged into it.
 _UI:_ archiviert.
 
 ### Merge
