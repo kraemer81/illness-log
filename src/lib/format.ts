@@ -133,9 +133,17 @@ export function formatCount(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** The message after restoring a backup, e.g. "Import erfolgreich: 3 Personen, 120 Einträge". */
-export function formatRestoreSuccess(persons: number, entries: number): string {
+/** What a backup holds, e.g. "3 Personen und 120 Einträge", "1 Person und 1 Eintrag". */
+export function formatBackupContents(persons: number, entries: number): string {
   const personCount = formatCount(persons, 'Person', 'Personen');
   const entryCount = formatCount(entries, 'Eintrag', 'Einträge');
-  return `Import erfolgreich: ${personCount}, ${entryCount}`;
+  return `${personCount} und ${entryCount}`;
+}
+
+/**
+ * The message after restoring a backup,
+ * e.g. "Sicherung wiederhergestellt: 3 Personen und 120 Einträge."
+ */
+export function formatRestoreSuccess(persons: number, entries: number): string {
+  return `Sicherung wiederhergestellt: ${formatBackupContents(persons, entries)}.`;
 }

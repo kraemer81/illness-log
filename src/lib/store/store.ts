@@ -16,6 +16,7 @@ import {
   minIntervalError,
   nameKey,
   normalizeEntry,
+  offered,
   PERSON_COLORS,
   SEED_MEDICATIONS,
   SEED_SYMPTOMS,
@@ -37,6 +38,7 @@ export {
   localIsoDate,
   localTime,
   nameKey,
+  offered,
   PERSON_COLORS,
   roundTemperature,
   THEME_PREFERENCES,
@@ -181,6 +183,14 @@ export interface HistoryDay {
   entries: HistoryEntry[];
 }
 
+/** The newest entries, with the date that "heute" and "gestern" refer to. */
+export interface RecentEntries {
+  /** In history order. */
+  entries: HistoryEntry[];
+  /** Today's date (`YYYY-MM-DD`) when the entries were emitted. */
+  today: string;
+}
+
 /** A local calendar date and time (ADR 0002). */
 export interface LocalDateTime {
   /** `YYYY-MM-DD`. */
@@ -214,6 +224,14 @@ export interface DoseStatusLine {
    * moment lies in the future; never for an untimed dose (ADR 0005).
    */
   earliestNext?: LocalDateTime;
+}
+
+/** A person's dose status, with the date that "heute" and "gestern" refer to. */
+export interface DoseStatus {
+  /** Newest first; see `DoseStatusLine`. */
+  lines: DoseStatusLine[];
+  /** Today's date (`YYYY-MM-DD`) when the status was emitted. */
+  today: string;
 }
 
 /** One medication in an overview: how many doses of it were given. */
@@ -380,10 +398,11 @@ export interface IllnessLogStore {
   /** Per medication the person's latest recent dose, newest first; see `DoseStatusLine`. */
   listDoseStatus(personId: string): Promise<DoseStatusLine[]>;
   /**
-   * Emits the dose status like `listDoseStatus`, again after every change and
-   * at least once a minute, so elapsed times and the 24-hour window keep up.
+   * Emits the dose status like `listDoseStatus` with today's date, again after
+   * every change and at least once a minute, so elapsed times, the 24-hour
+   * window and "heute"/"gestern" keep up.
    */
-  watchDoseStatus(personId: string): Observable<DoseStatusLine[]>;
+  watchDoseStatus(personId: string): Observable<DoseStatus>;
   /** Validates and stores a new entry; rejects with a German `ValidationError`. */
   addEntry(entry: NewEntry): Promise<Entry>;
   /**
@@ -410,10 +429,11 @@ export interface IllnessLogStore {
   /** The first `limit` entries of the whole history, in history order, resolved like it. */
   listRecentEntries(limit: number): Promise<HistoryEntry[]>;
   /**
-   * Emits the recent entries like `listRecentEntries`, again after every change
-   * and at least once a minute, so "heute" and "gestern" keep up past midnight.
+   * Emits the recent entries like `listRecentEntries` with today's date, again
+   * after every change and at least once a minute, so "heute" and "gestern"
+   * keep up past midnight.
    */
-  watchRecentEntries(limit: number): Observable<HistoryEntry[]>;
+  watchRecentEntries(limit: number): Observable<RecentEntries>;
   /** A backup of all settings, persons, catalog items and entries, made now. */
   exportBackup(): Promise<Backup>;
   /** Replaces all data with the backup's in one transaction; nothing is merged (ADR 0001). */
@@ -942,8 +962,8 @@ export async function openIllnessLogStore(
       const byUse = (a: Medication | Symptom, b: Medication | Symptom) =>
         (uses.get(b.id) ?? 0) - (uses.get(a.id) ?? 0) || byName(a, b);
       return {
-        medications: medications.filter((m) => !m.archived).sort(byUse),
-        symptoms: symptoms.filter((s) => !s.archived).sort(byUse),
+        medications: offered(medications).sort(byUse),
+        symptoms: offered(symptoms).sort(byUse),
       };
     });
   }
@@ -1163,7 +1183,10 @@ export async function openIllnessLogStore(
     watchDoseStatus(personId) {
       return ticking(
         watch('Zuletzt gegeben', () => readRecentDoses(personId)),
-        (doses) => doseStatus(doses, now()),
+        (doses) => {
+          const moment = now();
+          return { lines: doseStatus(doses, moment), today: localIsoDate(moment) };
+        },
         statusRefreshMs,
       );
     },
@@ -1203,8 +1226,7 @@ export async function openIllnessLogStore(
     watchRecentEntries(limit) {
       return ticking(
         watch('Letzte Einträge', () => readRecentEntries(limit)),
-        // A new array each time, so a list that reads the day off it renders again.
-        (entries) => [...entries],
+        (entries) => ({ entries, today: localIsoDate(now()) }),
         statusRefreshMs,
       );
     },

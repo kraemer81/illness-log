@@ -1,7 +1,7 @@
 <script lang="ts" generics="T extends { id: string; name: string; archived: boolean }">
   import type { Snippet } from 'svelte';
   import { errorMessage } from '../errorMessage';
-  import type { CatalogDeletion } from '../store/store';
+  import { offered, type CatalogDeletion } from '../store/store';
 
   let {
     label,
@@ -39,7 +39,7 @@
 
   const uid = $props.id();
 
-  const active = $derived(items.filter((item) => !item.archived));
+  const active = $derived(offered(items));
   const archived = $derived(items.filter((item) => item.archived));
 
   let editingId = $state<string | undefined>();

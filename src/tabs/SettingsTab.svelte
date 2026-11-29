@@ -12,7 +12,7 @@
     type SettingsSubpage,
   } from '../lib/settingsHistory';
   import { useStore } from '../lib/store/context';
-  import { THEME_PREFERENCES, type ThemePreference } from '../lib/store/store';
+  import { offered, THEME_PREFERENCES, type ThemePreference } from '../lib/store/store';
 
   const store = useStore();
 
@@ -38,9 +38,8 @@
   let symptomCount = $state<string | undefined>();
 
   const catalogSubscription = store.watchCatalog().subscribe((catalog) => {
-    const offered = (items: { archived: boolean }[]) => items.filter((item) => !item.archived).length;
-    medicationCount = formatCount(offered(catalog.medications), 'Medikament', 'Medikamente');
-    symptomCount = formatCount(offered(catalog.symptoms), 'Symptom', 'Symptome');
+    medicationCount = formatCount(offered(catalog.medications).length, 'Medikament', 'Medikamente');
+    symptomCount = formatCount(offered(catalog.symptoms).length, 'Symptom', 'Symptome');
   });
   onDestroy(() => catalogSubscription.unsubscribe());
 
@@ -59,8 +58,6 @@
   }
 
   function openSubpage(page: SettingsSubpage) {
-    // Each switch starts at the top; the browser must not restore the old position.
-    history.scrollRestoration = 'manual';
     history.pushState(subpageEntry(page), '');
     void show(page);
   }

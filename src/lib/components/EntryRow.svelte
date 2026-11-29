@@ -3,29 +3,34 @@
   import { personColorCss } from '../personColors';
   import type { HistoryEntry } from '../store/store';
 
-  let {
-    entry,
-    showPerson = true,
-    today,
-    onedit,
-  }: {
+  type Props = {
     entry: HistoryEntry;
     /** Shows the person's color dot and name; off where a list shows one person only. */
     showPerson?: boolean;
-    /**
-     * Today's date (`YYYY-MM-DD`); if given, the row shows the date with the
-     * time relative to it, e.g. "heute 14:30", "Mo 23.11. ganztags". Left out
-     * where the list groups rows under day headings.
-     */
-    today?: string;
     /** Called when the row is tapped; the whole row opens the entry. */
     onedit: (entry: HistoryEntry) => void;
-  } = $props();
+  } & (
+    | {
+        /** In a list grouped under day headings: the time in a column on the left. */
+        variant?: 'grouped';
+      }
+    | {
+        /**
+         * In an ungrouped list: the date and time above the details, relative
+         * to `today` (`YYYY-MM-DD`), e.g. "heute 14:30", "Mo 23.11. ganztags".
+         */
+        variant: 'dated';
+        today: string;
+      }
+  );
 
+  const props: Props = $props();
+  const entry = $derived(props.entry);
+  const dated = $derived(props.variant === 'dated');
   const when = $derived(
-    today === undefined
-      ? formatEntryTime(entry.time)
-      : formatEntryDateTime(entry.date, entry.time, today),
+    props.variant === 'dated'
+      ? formatEntryDateTime(entry.date, entry.time, props.today)
+      : formatEntryTime(entry.time),
   );
 </script>
 
@@ -33,16 +38,16 @@
   type="button"
   class="entry"
   aria-label="Eintrag {when} für {entry.person.name} bearbeiten"
-  onclick={() => onedit(entry)}
+  onclick={() => props.onedit(entry)}
 >
-  {#if today === undefined}
+  {#if !dated}
     <span class="time">{when}</span>
   {/if}
   <span class="details">
-    {#if today !== undefined}
+    {#if dated}
       <span class="line when">{when}</span>
     {/if}
-    {#if showPerson}
+    {#if props.showPerson ?? true}
       <span class="person">
         <span class="person-dot" style:background={personColorCss(entry.person.color)}></span>
         {entry.person.name}

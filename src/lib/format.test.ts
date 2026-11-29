@@ -11,6 +11,7 @@ import {
   formatElapsed,
   formatHours,
   formatRelativeDay,
+  formatBackupContents,
   formatRestoreSuccess,
   formatTemperature,
   formatUnit,
@@ -197,12 +198,20 @@ describe('formatCount', () => {
   });
 });
 
-describe('formatRestoreSuccess', () => {
+describe('formatBackupContents', () => {
   it.each([
-    [3, 120, 'Import erfolgreich: 3 Personen, 120 Einträge'],
-    [1, 1, 'Import erfolgreich: 1 Person, 1 Eintrag'],
-    [0, 0, 'Import erfolgreich: 0 Personen, 0 Einträge'],
-  ])('reports %d persons and %d entries as %s', (persons, entries, expected) => {
-    expect(formatRestoreSuccess(persons, entries)).toBe(expected);
+    [3, 120, '3 Personen und 120 Einträge'],
+    [1, 1, '1 Person und 1 Eintrag'],
+    [0, 0, '0 Personen und 0 Einträge'],
+  ])('describes %d persons and %d entries as %s', (persons, entries, expected) => {
+    expect(formatBackupContents(persons, entries)).toBe(expected);
+  });
+});
+
+describe('formatRestoreSuccess', () => {
+  it('names the restored backup and what it held', () => {
+    expect(formatRestoreSuccess(1, 120)).toBe(
+      'Sicherung wiederhergestellt: 1 Person und 120 Einträge.',
+    );
   });
 });

@@ -113,7 +113,7 @@
         </button>
       </div>
     {:else}
-      <header class="header-row edit-header">
+      <header class="header-row end-action edit-header">
         <h2 id="{uid}-heading">Eintrag bearbeiten</h2>
         <!-- Closes like "Abbrechen", so the long form needn't be scrolled to its end. -->
         <button type="button" class="icon" aria-label="Schließen" onclick={() => dialog?.close()}>
@@ -155,10 +155,8 @@
     margin-bottom: var(--space-4);
   }
 
-  /* The X sits in the dialog's top right corner, its icon aligned with the padding. */
   .edit-header {
-    justify-content: space-between;
-    margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) var(--space-4) 0;
+    margin-bottom: var(--space-4);
   }
 
   dialog .error {

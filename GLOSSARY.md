@@ -85,4 +85,4 @@ _UI:_ Übersicht.
 ### Backup
 
 A JSON file with all data. Restoring replaces everything after confirmation; there is no merge (ADR 0001).
-_UI:_ Sicherung, Export, Import.
+_UI:_ Sicherung, exportieren, wiederherstellen.

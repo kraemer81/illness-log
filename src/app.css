@@ -216,6 +216,17 @@ button.icon svg {
   margin: 0;
 }
 
+/*
+ * The button sits at the end, in the top right corner of a card or dialog;
+ * its touch target bleeds into the padding instead of growing the header.
+ * The space below is up to the header.
+ */
+.header-row.end-action {
+  justify-content: space-between;
+  margin-top: calc(-1 * var(--space-3));
+  margin-right: calc(-1 * var(--space-3));
+}
+
 button.text.danger {
   color: var(--color-error);
 }

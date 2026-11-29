@@ -1,40 +1,34 @@
 <script lang="ts">
-  import { localIsoDate, type HistoryEntry } from '../store/store';
+  import type { HistoryEntry, RecentEntries } from '../store/store';
   import EntryRow from './EntryRow.svelte';
 
   let {
-    entries,
+    recent,
     onedit,
     onshowall,
   }: {
-    /** The newest entries of all persons, in history order; emitted at least once a minute. */
-    entries: HistoryEntry[];
+    /** The newest entries of all persons, with the date their rows are relative to. */
+    recent: RecentEntries;
     onedit: (entry: HistoryEntry) => void;
     /** Opens the full history. */
     onshowall: () => void;
   } = $props();
 
   const uid = $props.id();
-
-  // Read again with every new list, so "heute" and "gestern" follow the day.
-  const today = $derived.by(() => {
-    void entries;
-    return localIsoDate(new Date());
-  });
 </script>
 
 <section class="card" aria-labelledby="{uid}-heading">
-  <div class="header-row card-header">
+  <div class="header-row end-action card-header">
     <h2 id="{uid}-heading">Letzte Einträge</h2>
     <button type="button" class="text" onclick={onshowall}>Alle anzeigen</button>
   </div>
-  {#if entries.length === 0}
+  {#if recent.entries.length === 0}
     <p class="hint">Noch keine Einträge.</p>
   {:else}
     <ul class="divided-list">
-      {#each entries as entry (entry.id)}
+      {#each recent.entries as entry (entry.id)}
         <li>
-          <EntryRow {entry} {today} {onedit} />
+          <EntryRow {entry} variant="dated" today={recent.today} {onedit} />
         </li>
       {/each}
     </ul>
@@ -43,8 +37,6 @@
 
 <style>
   .card-header {
-    justify-content: space-between;
-    /* The button's touch target bleeds into the card padding instead of growing the header. */
-    margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) var(--space-1) 0;
+    margin-bottom: var(--space-1);
   }
 </style>

@@ -61,10 +61,8 @@ export function writeBackup(backup: Backup): string {
  * Throws a `ValidationError` with a German message if it is no Krankenbuch
  * backup or not valid, so nothing is written.
  *
- * Unlike when logging (ADR 0002), dates are checked against the export
- * rather than now, with a day to spare: the backup may come from a device
- * whose clock or time zone differs, and refusing all data for that would be
- * worse than an entry that lies slightly ahead.
+ * Unlike when logging, dates are checked against the export rather than now,
+ * with a day to spare, and times are not compared with any clock (ADR 0002).
  */
 export function readBackup(text: string): Backup {
   let data: unknown;
@@ -216,26 +214,28 @@ function parseEntries(
   const personIds = new Set(persons.map((p) => p.id));
   const medicationIds = new Set(medications.map((m) => m.id));
   const symptomIds = new Set(symptoms.map((s) => s.id));
-  return parseRecords<Entry>(data, (e) => {
-    const dose = e.dose === undefined ? undefined : parseDose(e.dose, medicationIds);
+  return parseRecords<Entry>(data, (fields) => {
+    const dose = fields.dose === undefined ? undefined : parseDose(fields.dose, medicationIds);
     assertBackup(
-      typeof e.personId === 'string' && personIds.has(e.personId),
-      isDateUpTo(e.date, latestDate),
-      e.time === null || typeof e.time === 'string',
-      Array.isArray(e.symptomIds),
-      e.temperatureC === undefined || isNumber(e.temperatureC),
-      e.note === undefined || typeof e.note === 'string',
+      typeof fields.personId === 'string' && personIds.has(fields.personId),
+      isDateUpTo(fields.date, latestDate),
+      fields.time === null || typeof fields.time === 'string',
+      Array.isArray(fields.symptomIds),
+      fields.temperatureC === undefined || isNumber(fields.temperatureC),
+      fields.note === undefined || typeof fields.note === 'string',
     );
-    const entrySymptomIds = e.symptomIds as unknown[];
+    const entrySymptomIds = fields.symptomIds as unknown[];
     assertBackup(
       entrySymptomIds.every((id) => typeof id === 'string' && symptomIds.has(id)),
       isUnique(entrySymptomIds),
     );
     const temperatureC =
-      e.temperatureC === undefined ? undefined : roundTemperature(e.temperatureC as number);
+      fields.temperatureC === undefined
+        ? undefined
+        : roundTemperature(fields.temperatureC as number);
     const values = {
-      date: e.date as string,
-      time: e.time as string | null,
+      date: fields.date as string,
+      time: fields.time as string | null,
       ...(dose && { dose }),
       ...(temperatureC !== undefined && { temperatureC }),
     };
@@ -243,10 +243,10 @@ function parseEntries(
       entryValuesError({ ...values, symptomCount: entrySymptomIds.length }) === undefined,
     );
     return {
-      personId: e.personId as string,
+      personId: fields.personId as string,
       ...values,
       symptomIds: entrySymptomIds as string[],
-      ...noteField(e.note as string | undefined),
+      ...noteField(fields.note as string | undefined),
     };
   });
 }

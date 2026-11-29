@@ -1059,7 +1059,7 @@ describe('entries', () => {
         const seen: string[][] = [];
         const subscription = store
           .watchDoseStatus(mia.id)
-          .subscribe((lines) => seen.push(lines.map((l) => l.medication.name)));
+          .subscribe(({ lines }) => seen.push(lines.map((l) => l.medication.name)));
         await vi.waitFor(() => expect(seen.at(-1)).toEqual([]));
 
         await give();
@@ -1068,19 +1068,26 @@ describe('entries', () => {
         subscription.unsubscribe();
       });
 
-      it('updates the minutes since and the 24-hour window as time passes', async () => {
+      it('updates the minutes since, the 24-hour window and the day as time passes', async () => {
         await give({ time: '09:30' });
-        const seen: (number | undefined)[][] = [];
+        const seen: { today: string; elapsed: (number | undefined)[] }[] = [];
         const subscription = store
           .watchDoseStatus(mia.id)
-          .subscribe((lines) => seen.push(lines.map((l) => l.elapsedMinutes)));
-        await vi.waitFor(() => expect(seen.at(-1)).toEqual([30]));
+          .subscribe(({ lines, today }) =>
+            seen.push({ today, elapsed: lines.map((l) => l.elapsedMinutes) }),
+          );
+        await vi.waitFor(() => expect(seen.at(-1)).toEqual({ today: '2026-11-28', elapsed: [30] }));
 
         clock = new Date('2026-11-28T11:15:00');
-        await vi.waitFor(() => expect(seen.at(-1)).toEqual([105]));
+        await vi.waitFor(() => expect(seen.at(-1)).toEqual({ today: '2026-11-28', elapsed: [105] }));
+
+        clock = new Date('2026-11-29T09:00:00');
+        await vi.waitFor(() =>
+          expect(seen.at(-1)).toEqual({ today: '2026-11-29', elapsed: [1410] }),
+        );
 
         clock = new Date('2026-11-29T09:31:00');
-        await vi.waitFor(() => expect(seen.at(-1)).toEqual([]));
+        await vi.waitFor(() => expect(seen.at(-1)).toEqual({ today: '2026-11-29', elapsed: [] }));
 
         subscription.unsubscribe();
       });
@@ -1205,7 +1212,7 @@ describe('entries', () => {
       const seen: (string | undefined)[][] = [];
       const subscription = store
         .watchRecentEntries(1)
-        .subscribe((entries) => seen.push(entries.map((e) => e.note)));
+        .subscribe(({ entries }) => seen.push(entries.map((e) => e.note)));
       await vi.waitFor(() => expect(seen.at(-1)).toEqual(['Fr']));
 
       const newer = await add({ date: '2026-11-28', note: 'Sa' });
@@ -1220,15 +1227,17 @@ describe('entries', () => {
       subscription.unsubscribe();
     });
 
-    it('are emitted again as time passes, so "heute" and "gestern" keep up', async () => {
+    it('are emitted again with the new day after midnight, so "heute" and "gestern" keep up', async () => {
       store.close();
       store = await openIllnessLogStore(dbName, { now: () => clock, statusRefreshMs: 10 });
       await add({ date: '2026-11-28', note: 'Sa' });
-      let emissions = 0;
-      const subscription = store.watchRecentEntries(1).subscribe(() => emissions++);
+      const seen: string[] = [];
+      const subscription = store.watchRecentEntries(1).subscribe(({ today }) => seen.push(today));
+      await vi.waitFor(() => expect(seen.at(-1)).toBe('2026-11-28'));
 
-      await vi.waitFor(() => expect(emissions).toBeGreaterThanOrEqual(3));
+      clock = new Date('2026-11-29T00:00:30');
 
+      await vi.waitFor(() => expect(seen.at(-1)).toBe('2026-11-29'));
       subscription.unsubscribe();
     });
 

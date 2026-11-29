@@ -1,24 +1,19 @@
 <script lang="ts">
   import { formatAmount, formatEarliestNext, formatElapsed, formatRelativeDay } from '../format';
-  import { localIsoDate, type DoseStatusLine } from '../store/store';
+  import type { DoseStatus, DoseStatusLine } from '../store/store';
 
   let {
-    lines,
+    status,
     onrepeat,
   }: {
-    /** The selected person's dose status, newest first. */
-    lines: DoseStatusLine[];
+    /** The selected person's dose status; never without lines. */
+    status: DoseStatus;
     /** Pre-fills the entry form with this dose; never saves. */
     onrepeat: (line: DoseStatusLine) => void;
   } = $props();
 
   const uid = $props.id();
-
-  // Read again with every new status, which the store emits at least once a minute.
-  const today = $derived.by(() => {
-    void lines;
-    return localIsoDate(new Date());
-  });
+  const today = $derived(status.today);
 
   /** When the dose was given, e.g. "14:05 · vor 3 h 20 min", "gestern 23:10 · vor 9 h", "heute". */
   function given(line: DoseStatusLine): string {
@@ -30,31 +25,27 @@
 
 <section class="card" aria-labelledby="{uid}-heading">
   <h2 id="{uid}-heading">Zuletzt gegeben</h2>
-  {#if lines.length === 0}
-    <p class="hint">In den letzten 24 Stunden wurde nichts gegeben.</p>
-  {:else}
-    <ul class="divided-list">
-      {#each lines as line (line.entryId)}
-        <li>
-          <div class="details">
-            <div class="dose">
-              {line.medication.name}
-              {#if line.amount !== undefined}
-                <span class="nowrap">{formatAmount(line.amount, line.medication.unit)}</span>
-              {/if}
-            </div>
-            <div class="given">{given(line)}</div>
-            {#if line.earliestNext}
-              <div class="next">{formatEarliestNext(line.earliestNext, today)}</div>
+  <ul class="divided-list">
+    {#each status.lines as line (line.entryId)}
+      <li>
+        <div class="details">
+          <div class="dose">
+            {line.medication.name}
+            {#if line.amount !== undefined}
+              <span class="nowrap">{formatAmount(line.amount, line.medication.unit)}</span>
             {/if}
           </div>
-          {#if !line.medication.archived}
-            <button type="button" class="tonal" onclick={() => onrepeat(line)}>Erneut geben</button>
+          <div class="given">{given(line)}</div>
+          {#if line.earliestNext}
+            <div class="next">{formatEarliestNext(line.earliestNext, today)}</div>
           {/if}
-        </li>
-      {/each}
-    </ul>
-  {/if}
+        </div>
+        {#if !line.medication.archived}
+          <button type="button" class="tonal" onclick={() => onrepeat(line)}>Erneut geben</button>
+        {/if}
+      </li>
+    {/each}
+  </ul>
 </section>
 
 <style>

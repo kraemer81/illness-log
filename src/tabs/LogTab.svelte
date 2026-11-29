@@ -7,14 +7,15 @@
   import RecentEntriesCard from '../lib/components/RecentEntriesCard.svelte';
   import { selectedPersonId } from '../lib/selectedPerson';
   import { useStore } from '../lib/store/context';
-  import type {
-    DoseStatusLine,
-    HistoryEntry,
-    Medication,
-    NewEntry,
-    Person,
-    Suggestions,
-    Symptom,
+  import {
+    offered,
+    type DoseStatus,
+    type Medication,
+    type NewEntry,
+    type Person,
+    type RecentEntries,
+    type Suggestions,
+    type Symptom,
   } from '../lib/store/store';
 
   let {
@@ -43,19 +44,19 @@
   /** The catalog items to offer for the selected person, most used first. */
   let suggestions = $state<Suggestions | undefined>();
   /** The selected person's dose status; unset until read, so the hint doesn't flash. */
-  let doseStatus = $state<DoseStatusLine[] | undefined>();
+  let doseStatus = $state<DoseStatus | undefined>();
   let entryForm = $state<EntryForm>();
   /** The newest entries of all persons; unset until read, so the hint doesn't flash. */
-  let recentEntries = $state<HistoryEntry[] | undefined>();
+  let recentEntries = $state<RecentEntries | undefined>();
   let entryDialog = $state<EntryDialog>();
 
   const subscriptions = [
     store.watchPersons().subscribe((list) => (persons = list)),
-    store.watchRecentEntries(RECENT_ENTRIES).subscribe((list) => (recentEntries = list)),
+    store.watchRecentEntries(RECENT_ENTRIES).subscribe((recent) => (recentEntries = recent)),
     store.watchCatalog().subscribe((catalog) => {
-      medications = catalog.medications.filter((m) => !m.archived);
+      medications = offered(catalog.medications);
       archivedMedications = catalog.medications.filter((m) => m.archived);
-      symptoms = catalog.symptoms.filter((s) => !s.archived);
+      symptoms = offered(catalog.symptoms);
     }),
   ];
   onDestroy(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
@@ -101,13 +102,14 @@
   </section>
 {:else if persons}
   <section class="card">
-    <h2 id="person-heading">Person</h2>
+    <h2 id="person-heading">Person wählen</h2>
     <PersonChips {persons} {selectedId} labelledby="person-heading" onselect={choose} />
   </section>
 
   {#if selectedId !== undefined}
-    {#if doseStatus}
-      <DoseStatusCard lines={doseStatus} onrepeat={(line) => void entryForm?.repeat(line)} />
+    <!-- Only when something was given, so the form stays right below the chips. -->
+    {#if doseStatus && doseStatus.lines.length > 0}
+      <DoseStatusCard status={doseStatus} onrepeat={(line) => void entryForm?.repeat(line)} />
     {/if}
 
     <section class="card">
@@ -126,7 +128,7 @@
 
   {#if recentEntries}
     <RecentEntriesCard
-      entries={recentEntries}
+      recent={recentEntries}
       onedit={(entry) => void entryDialog?.open(entry)}
       onshowall={ongotohistory}
     />

@@ -215,6 +215,11 @@ export function nameKey(name: string): string {
   return name.toLocaleLowerCase('de');
 }
 
+/** The catalog items still offered when logging: all but the archived ones. */
+export function offered<T extends { archived: boolean }>(items: T[]): T[] {
+  return items.filter((item) => !item.archived);
+}
+
 /**
  * The fixed palette persons are colored from, as keys; the UI maps each key to
  * a color that works in light and dark mode.
