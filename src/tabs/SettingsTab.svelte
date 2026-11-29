@@ -164,17 +164,6 @@
     margin: 0;
   }
 
-  button.icon {
-    display: grid;
-    place-items: center;
-    width: var(--touch-target);
-    height: var(--touch-target);
-    border: none;
-    border-radius: var(--radius-full);
-    background: none;
-    cursor: pointer;
-  }
-
   svg {
     width: 24px;
     height: 24px;

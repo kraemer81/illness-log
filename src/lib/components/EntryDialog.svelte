@@ -113,7 +113,18 @@
         </button>
       </div>
     {:else}
-      <h2 id="{uid}-heading">Eintrag bearbeiten</h2>
+      <header class="edit-header">
+        <h2 id="{uid}-heading">Eintrag bearbeiten</h2>
+        <!-- Closes like "Abbrechen", so the long form needn't be scrolled to its end. -->
+        <button type="button" class="icon" aria-label="Schließen" onclick={() => dialog?.close()}>
+          <!-- Material Icons "close" (Apache License 2.0). -->
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"
+            />
+          </svg>
+        </button>
+      </header>
       <EntryForm
         editedEntry={entry}
         {persons}
@@ -141,6 +152,19 @@
 
   h2 {
     margin-bottom: var(--space-4);
+  }
+
+  /* The X sits in the dialog's top right corner, its icon aligned with the padding. */
+  .edit-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) var(--space-4) 0;
+  }
+
+  .edit-header h2 {
+    margin: 0;
   }
 
   dialog .error {

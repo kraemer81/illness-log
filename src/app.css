@@ -184,6 +184,24 @@ button.filled {
   color: var(--color-on-primary);
 }
 
+/* A round button that shows only an icon; it needs an aria-label. */
+button.icon {
+  display: grid;
+  place-items: center;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  border: none;
+  border-radius: var(--radius-full);
+  background: none;
+  cursor: pointer;
+}
+
+button.icon svg {
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+}
+
 button.text.danger {
   color: var(--color-error);
 }

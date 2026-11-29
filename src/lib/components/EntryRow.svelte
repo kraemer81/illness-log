@@ -65,6 +65,12 @@
       <span class="line note">{entry.note}</span>
     {/if}
   </span>
+  <!-- Material Icons "edit" (Apache License 2.0). Only a hint that the row opens the entry. -->
+  <svg class="edit" viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"
+    />
+  </svg>
 </button>
 
 <style>
@@ -116,6 +122,14 @@
     align-items: center;
     gap: var(--space-2);
     font-weight: 500;
+  }
+
+  .edit {
+    flex: none;
+    align-self: center;
+    width: 20px;
+    height: 20px;
+    fill: var(--color-on-surface-variant);
   }
 
   .note {
