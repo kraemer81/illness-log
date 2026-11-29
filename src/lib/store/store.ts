@@ -49,7 +49,11 @@ export {
 
 export interface Settings {
   themePreference: ThemePreference;
-  /** The person last selected on the Erfassen tab; never names a deleted person. */
+  /**
+   * The person last selected on the Erfassen tab; never names a deleted person.
+   * No longer read or written by the app (spec #15), but kept so existing data
+   * and backups stay valid.
+   */
   lastPersonId?: string;
 }
 

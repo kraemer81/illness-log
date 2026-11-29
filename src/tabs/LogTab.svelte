@@ -5,11 +5,13 @@
   import EntryForm from '../lib/components/EntryForm.svelte';
   import PersonChips from '../lib/components/PersonChips.svelte';
   import RecentEntriesCard from '../lib/components/RecentEntriesCard.svelte';
+  import { selectedPersonId } from '../lib/selectedPerson';
   import { useStore } from '../lib/store/context';
   import type {
     DoseStatusLine,
     HistoryEntry,
     Medication,
+    NewEntry,
     Person,
     Suggestions,
     Symptom,
@@ -31,10 +33,9 @@
 
   /** Unset until the first read, so "no persons yet" doesn't flash on start. */
   let persons = $state<Person[] | undefined>();
-  let lastPersonId = $state<string | undefined>();
-  /** The person chosen on this tab since it was opened. */
+  /** The person chosen on this tab; cleared again after saving. */
   let chosenId = $state<string | undefined>();
-  /** The catalog without archived items, offered while no person is selected. */
+  /** The catalog without archived items, offered until the person's suggestions are read. */
   let medications = $state<Medication[]>([]);
   let symptoms = $state<Symptom[]>([]);
   /** Archived medications, which typing their name brings back. */
@@ -51,7 +52,6 @@
   const subscriptions = [
     store.watchPersons().subscribe((list) => (persons = list)),
     store.watchRecentEntries(RECENT_ENTRIES).subscribe((list) => (recentEntries = list)),
-    store.watchSettings().subscribe((settings) => (lastPersonId = settings.lastPersonId)),
     store.watchCatalog().subscribe((catalog) => {
       medications = catalog.medications.filter((m) => !m.archived);
       archivedMedications = catalog.medications.filter((m) => m.archived);
@@ -60,14 +60,7 @@
   ];
   onDestroy(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
 
-  /** The chosen person, else the last selected one, else the only one. */
-  const selectedId = $derived.by(() => {
-    if (!persons) return undefined;
-    const ids = new Set(persons.map((p) => p.id));
-    if (chosenId && ids.has(chosenId)) return chosenId;
-    if (lastPersonId && ids.has(lastPersonId)) return lastPersonId;
-    return persons.length === 1 ? persons[0]!.id : undefined;
-  });
+  const selectedId = $derived(persons ? selectedPersonId(persons, chosenId) : undefined);
 
   $effect(() => {
     // Never show the previous person's doses, not even until the next read.
@@ -83,9 +76,19 @@
     return () => subscriptions.forEach((subscription) => subscription.unsubscribe());
   });
 
+  /**
+   * Tapping another person switches to them and keeps the form. Tapping the
+   * selected person goes back to the start state, which discards the form;
+   * the only person stays selected.
+   */
   function choose(id: string) {
-    chosenId = id;
-    void store.updateSettings({ lastPersonId: id });
+    chosenId = id === selectedId ? undefined : id;
+  }
+
+  /** After saving, the tab returns to its start state. */
+  async function add(entry: NewEntry) {
+    await store.addEntry(entry);
+    chosenId = undefined;
   }
 </script>
 
@@ -102,22 +105,24 @@
     <PersonChips {persons} {selectedId} labelledby="person-heading" onselect={choose} />
   </section>
 
-  {#if doseStatus}
-    <DoseStatusCard lines={doseStatus} onrepeat={(line) => void entryForm?.repeat(line)} />
-  {/if}
+  {#if selectedId !== undefined}
+    {#if doseStatus}
+      <DoseStatusCard lines={doseStatus} onrepeat={(line) => void entryForm?.repeat(line)} />
+    {/if}
 
-  <section class="card">
-    <h2>Neuer Eintrag</h2>
-    <EntryForm
-      bind:this={entryForm}
-      personId={selectedId}
-      medications={suggestions?.medications ?? medications}
-      {archivedMedications}
-      symptoms={suggestions?.symptoms ?? symptoms}
-      lastAmount={store.lastAmount}
-      onsubmit={store.addEntry}
-    />
-  </section>
+    <section class="card">
+      <h2>Neuer Eintrag</h2>
+      <EntryForm
+        bind:this={entryForm}
+        personId={selectedId}
+        medications={suggestions?.medications ?? medications}
+        {archivedMedications}
+        symptoms={suggestions?.symptoms ?? symptoms}
+        lastAmount={store.lastAmount}
+        onsubmit={add}
+      />
+    </section>
+  {/if}
 
   {#if recentEntries}
     <RecentEntriesCard
