@@ -12,6 +12,7 @@
   const store = useStore();
 
   let activeTab = $state<Tab>('log');
+  let settingsTab = $state<SettingsTab>();
 
   const themeSubscription = store
     .watchSettings()
@@ -54,12 +55,17 @@
     {:else if activeTab === 'history'}
       <HistoryTab />
     {:else}
-      <SettingsTab />
+      <SettingsTab bind:this={settingsTab} />
     {/if}
   </main>
 
   <UpdatePrompt />
-  <BottomNav bind:active={activeTab} />
+  <BottomNav
+    bind:active={activeTab}
+    onreselect={(tab) => {
+      if (tab === 'settings') settingsTab?.showMainPage();
+    }}
+  />
 </div>
 
 <style>
@@ -74,7 +80,14 @@
     padding: var(--space-4);
   }
 
+  /* Pinned to the top, so it is seen however far the page is scrolled. */
   .read-problems {
+    position: sticky;
+    top: env(safe-area-inset-top);
+    z-index: 1;
+    max-height: 50dvh;
+    overflow-y: auto;
+    box-shadow: var(--elevation-2);
     margin-bottom: var(--space-4);
     border-color: var(--color-error);
     color: var(--color-error);

@@ -127,8 +127,8 @@
   }
 </script>
 
-<section class="card" aria-labelledby="{uid}-heading">
-  <h2 id="{uid}-heading">{heading}</h2>
+<!-- Shown on its own page, whose title already names the kind. -->
+<section class="card" aria-label={heading}>
   {@render intro?.()}
 
   <ul class="divided-list">
