@@ -82,40 +82,64 @@ export function formatOneDecimal(value: number): string {
   return value.toFixed(1).replace('.', ',');
 }
 
+/** The values of an entry checked alike when logging and when reading a backup. */
+export interface EntryValues {
+  date: string;
+  time: string | null;
+  dose?: { amount?: number };
+  symptomCount: number;
+  /** Already rounded to one decimal. */
+  temperatureC?: number;
+}
+
+/**
+ * Why an entry's values can't be stored, as a German message, or `undefined`
+ * if they are valid (ADR 0002, 0004). Whether the entry lies in the future is
+ * checked separately, as that depends on the clock.
+ */
+export function entryValuesError(entry: EntryValues): string | undefined {
+  if (!entry.dose && entry.symptomCount === 0 && entry.temperatureC === undefined) {
+    return 'Bitte erfasse eine Gabe, ein Symptom oder eine Temperatur.';
+  }
+  if (!isIsoDate(entry.date)) return 'Bitte gib ein gültiges Datum ein.';
+  if (entry.time !== null && !isLocalTime(entry.time)) return 'Bitte gib eine gültige Uhrzeit ein.';
+  const amount = entry.dose?.amount;
+  if (amount !== undefined && !(amount > 0 && Number.isFinite(amount))) {
+    return 'Die Menge muss größer als 0 sein.';
+  }
+  const { temperatureC } = entry;
+  if (
+    temperatureC !== undefined &&
+    !(temperatureC >= MIN_TEMPERATURE_C && temperatureC <= MAX_TEMPERATURE_C)
+  ) {
+    return `Die Temperatur muss zwischen ${formatOneDecimal(MIN_TEMPERATURE_C)} und ${formatOneDecimal(MAX_TEMPERATURE_C)} °C liegen.`;
+  }
+  return undefined;
+}
+
+/** A note as stored: trimmed, and left out if blank. */
+export function noteField(note: string | undefined): { note?: string } {
+  const trimmed = note?.trim();
+  return trimmed ? { note: trimmed } : {};
+}
+
 /**
  * Normalises an entry's own fields and rejects values the user has to correct
  * (ADR 0002, 0004), a date or time later than `now` included. References to
  * persons and catalog items are checked separately, as they need the database.
  */
 export function normalizeEntry(entry: NewEntry, now: Date): NewEntry {
-  if (!entry.dose && entry.symptoms.length === 0 && entry.temperatureC === undefined) {
-    throw new ValidationError('Bitte erfasse eine Gabe, ein Symptom oder eine Temperatur.');
-  }
-  if (!isIsoDate(entry.date)) throw new ValidationError('Bitte gib ein gültiges Datum ein.');
+  const temperatureC =
+    entry.temperatureC === undefined ? undefined : roundTemperature(entry.temperatureC);
+  const error = entryValuesError({ ...entry, symptomCount: entry.symptoms.length, temperatureC });
+  if (error) throw new ValidationError(error);
   if (entry.date > localIsoDate(now)) {
     throw new ValidationError('Das Datum darf nicht in der Zukunft liegen.');
-  }
-  if (entry.time !== null && !isLocalTime(entry.time)) {
-    throw new ValidationError('Bitte gib eine gültige Uhrzeit ein.');
   }
   if (entry.time !== null && localMoment(entry.date, entry.time) > now) {
     throw new ValidationError('Der Zeitpunkt darf nicht in der Zukunft liegen.');
   }
   const amount = entry.dose?.amount;
-  if (amount !== undefined && !(amount > 0 && Number.isFinite(amount))) {
-    throw new ValidationError('Die Menge muss größer als 0 sein.');
-  }
-  const temperatureC =
-    entry.temperatureC === undefined ? undefined : roundTemperature(entry.temperatureC);
-  if (
-    temperatureC !== undefined &&
-    !(temperatureC >= MIN_TEMPERATURE_C && temperatureC <= MAX_TEMPERATURE_C)
-  ) {
-    throw new ValidationError(
-      `Die Temperatur muss zwischen ${formatOneDecimal(MIN_TEMPERATURE_C)} und ${formatOneDecimal(MAX_TEMPERATURE_C)} °C liegen.`,
-    );
-  }
-  const note = entry.note?.trim();
   return {
     personId: entry.personId,
     date: entry.date,
@@ -128,7 +152,7 @@ export function normalizeEntry(entry: NewEntry, now: Date): NewEntry {
     }),
     symptoms: entry.symptoms.map(normalizeSymptomRef),
     ...(temperatureC !== undefined && { temperatureC }),
-    ...(note && { note }),
+    ...noteField(entry.note),
   };
 }
 

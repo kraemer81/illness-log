@@ -1,8 +1,10 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
+  backupFileName,
   openIllnessLogStore,
   PERSON_COLORS,
+  readBackup,
   ValidationError,
   type IllnessLogStore,
   type Medication,
@@ -13,6 +15,7 @@ import {
   type Person,
   type PersonColor,
   type Symptom,
+  writeBackup,
 } from './store';
 
 let dbName: string;
@@ -1783,5 +1786,241 @@ describe('catalog maintenance', () => {
       );
       expect(await symptomNamed('Fieber')).toBeDefined();
     });
+  });
+});
+
+describe('backup', () => {
+  /** The store's clock. */
+  let clock: Date;
+  let mia: Person;
+  let ibuprofen: Medication;
+  let fieber: Symptom;
+
+  beforeEach(async () => {
+    clock = new Date('2026-11-28T10:00:00');
+    store.close();
+    store = await openIllnessLogStore(dbName, { now: () => clock });
+    mia = await store.addPerson({ name: 'Mia', birthDate: '2019-03-14' });
+    ibuprofen = (await store.listMedications()).find((m) => m.name === 'Ibuprofen')!;
+    fieber = (await store.listSymptoms()).find((s) => s.name === 'Fieber')!;
+    await store.updateMedication(ibuprofen.id, { name: 'Ibuprofen', unit: 'mg', minIntervalHours: 6 });
+    await store.addEntry({
+      personId: mia.id,
+      date: '2026-11-28',
+      time: '09:30',
+      dose: { medication: { id: ibuprofen.id }, amount: 150 },
+      symptoms: [{ id: fieber.id }],
+      temperatureC: 39.7,
+      note: 'trinkt wenig',
+    });
+    await store.updateSettings({ themePreference: 'dark', lastPersonId: mia.id });
+  });
+
+  it('exports all settings, persons, catalog items and entries, dated now', async () => {
+    const backup = await store.exportBackup();
+
+    expect(backup).toEqual({
+      app: 'krankenbuch',
+      version: 1,
+      exportedAt: clock.toISOString(),
+      settings: { themePreference: 'dark', lastPersonId: mia.id },
+      persons: await store.listPersons(),
+      medications: await store.listMedications(),
+      symptoms: await store.listSymptoms(),
+      entries: (await store.listHistory()).flatMap((day) =>
+        day.entries.map(({ person, medication, symptoms, ...entry }) => entry),
+      ),
+    });
+    expect(backup.entries).toHaveLength(1);
+    expect(backup.medications.find((m) => m.id === ibuprofen.id)?.minIntervalHours).toBe(6);
+  });
+
+  /** A second, fresh install, e.g. a new phone; destroyed after the test. */
+  async function otherDevice(): Promise<IllnessLogStore> {
+    const other = await openIllnessLogStore(`illness-log-test-${crypto.randomUUID()}`, {
+      now: () => clock,
+    });
+    onTestFinished(() => other.destroy());
+    return other;
+  }
+
+  it('restores everything on another device from the file, replacing its data', async () => {
+    const text = writeBackup(await store.exportBackup());
+    const other = await otherDevice();
+    await other.addPerson({ name: 'Ben' });
+    await other.updateSettings({ themePreference: 'light' });
+
+    await other.restoreBackup(readBackup(text));
+
+    expect(await other.getSettings()).toEqual(await store.getSettings());
+    expect(await other.listPersons()).toEqual(await store.listPersons());
+    expect(await other.listMedications()).toEqual(await store.listMedications());
+    expect(await other.listSymptoms()).toEqual(await store.listSymptoms());
+    expect(await other.listHistory()).toEqual(await store.listHistory());
+  });
+
+  it('rejects a file that is no JSON or no Krankenbuch backup, and keeps all data', async () => {
+    const before = await store.exportBackup();
+
+    expect(() => readBackup('Ibuprofen 150 mg um 9:30')).toThrow(
+      new ValidationError('Die Datei ist keine gültige Sicherung.'),
+    );
+    expect(() => readBackup(JSON.stringify({ format: 'chargelog-backup' }))).toThrow(
+      new ValidationError('Die Datei ist keine Krankenbuch-Sicherung.'),
+    );
+    expect(() => readBackup('[]')).toThrow(
+      new ValidationError('Die Datei ist keine Krankenbuch-Sicherung.'),
+    );
+    expect(await store.exportBackup()).toEqual(before);
+  });
+
+  it('rejects a backup of a newer app version', async () => {
+    const backup = { ...(await store.exportBackup()), version: 2 };
+
+    expect(() => readBackup(JSON.stringify(backup))).toThrow(
+      new ValidationError(
+        'Die Sicherung stammt aus einer neueren Version von Krankenbuch. Bitte aktualisiere die App.',
+      ),
+    );
+  });
+
+  /** A backup as parsed from its file, to be broken by a test. */
+  type RawBackup = Record<string, unknown> & {
+    settings: Record<string, unknown>;
+    persons: Record<string, unknown>[];
+    medications: Record<string, unknown>[];
+    symptoms: Record<string, unknown>[];
+    entries: (Record<string, unknown> & { dose: Record<string, unknown>; symptomIds: unknown[] })[];
+  };
+
+  it.each<[string, (b: RawBackup) => void]>([
+    ['a missing export time', (b) => delete b.exportedAt],
+    ['an invalid export time', (b) => (b.exportedAt = 'gestern')],
+    ['an unknown version', (b) => (b.version = 0)],
+    ['missing settings', (b) => delete (b as Record<string, unknown>).settings],
+    ['an unknown theme', (b) => (b.settings.themePreference = 'blue')],
+    ['missing persons', (b) => delete (b as Record<string, unknown>).persons],
+    ['a record without an id', (b) => delete b.persons[0]!.id],
+    ['a record with an invalid timestamp', (b) => (b.symptoms[0]!.updatedAt = 'gestern')],
+    ['two records with the same id', (b) => b.symptoms.push({ ...b.symptoms[0]!, name: 'Neu' })],
+    ['a blank person name', (b) => (b.persons[0]!.name = '  ')],
+    ['a person name that is too long', (b) => (b.persons[0]!.name = 'M'.repeat(61))],
+    ['two persons of the same name', (b) => b.persons.push({ ...b.persons[0]!, id: 'p2', name: 'MIA' })],
+    ['an unknown person color', (b) => (b.persons[0]!.color = 'black')],
+    ['an invalid birth date', (b) => (b.persons[0]!.birthDate = '2019-02-30')],
+    ['an unknown unit', (b) => (b.medications[0]!.unit = 'g')],
+    ['an invalid minimum interval', (b) => (b.medications[0]!.minIntervalHours = 0)],
+    ['a catalog item without archived flag', (b) => delete b.medications[0]!.archived],
+    ['two symptoms of the same name', (b) => (b.symptoms[1]!.name = 'fieber')],
+    ['an entry of an unknown person', (b) => (b.entries[0]!.personId = 'gone')],
+    ['a dose of an unknown medication', (b) => (b.entries[0]!.dose.medicationId = 'gone')],
+    ['an entry with an unknown symptom', (b) => b.entries[0]!.symptomIds.push('gone')],
+    ['an entry with a symptom twice', (b) => b.entries[0]!.symptomIds.push(fieber.id)],
+    ['an invalid entry date', (b) => (b.entries[0]!.date = '28.11.2026')],
+    ['an entry dated later than the day after the export', (b) => (b.entries[0]!.date = '2026-11-30')],
+    ['a birth date later than the day after the export', (b) => (b.persons[0]!.birthDate = '2026-11-30')],
+    ['an invalid entry time', (b) => (b.entries[0]!.time = '24:00')],
+    ['a missing entry time', (b) => delete b.entries[0]!.time],
+    ['a dose amount of 0', (b) => (b.entries[0]!.dose.amount = 0)],
+    ['an implausible temperature', (b) => (b.entries[0]!.temperatureC = 397)],
+    ['a note that is no text', (b) => (b.entries[0]!.note = 42)],
+    [
+      'an entry with neither dose, symptom nor temperature',
+      (b) => {
+        const e = b.entries[0]!;
+        delete (e as Record<string, unknown>).dose;
+        delete e.temperatureC;
+        e.symptomIds = [];
+      },
+    ],
+  ])('rejects a backup with %s', async (_, breakIt) => {
+    const backup = JSON.parse(writeBackup(await store.exportBackup())) as RawBackup;
+    breakIt(backup);
+
+    expect(() => readBackup(JSON.stringify(backup))).toThrow(
+      new ValidationError('Die Sicherung ist beschädigt oder unvollständig.'),
+    );
+  });
+
+  it('accepts dates up to a day after the export, as device clocks may differ', async () => {
+    const backup = await store.exportBackup();
+    backup.entries[0]!.date = '2026-11-29';
+    backup.persons[0]!.birthDate = '2026-11-29';
+
+    await store.restoreBackup(readBackup(writeBackup(backup)));
+
+    expect((await store.listHistory())[0]?.date).toBe('2026-11-29');
+  });
+
+  it('restores a backup whose last selected person no longer exists without one', async () => {
+    const backup = await store.exportBackup();
+    backup.settings.lastPersonId = 'gone';
+
+    await store.restoreBackup(readBackup(writeBackup(backup)));
+
+    expect(await store.getSettings()).toEqual({ themePreference: 'dark' });
+  });
+
+  it('keeps all data when restoring fails midway', async () => {
+    const before = await store.exportBackup();
+    const other = await otherDevice();
+    const broken = await other.exportBackup();
+    const ben = await other.addPerson({ name: 'Ben' });
+    // Not read from a file, so not checked: the second person can't be stored.
+    broken.persons = [ben, ben];
+
+    await expect(store.restoreBackup(broken)).rejects.toThrow();
+
+    expect(await store.exportBackup()).toEqual(before);
+  });
+
+  describe('deleting all data', () => {
+    /** What the user sees of the data, without ids and timestamps. */
+    async function visibleData(s: IllnessLogStore) {
+      const plain = <T extends { id: string; createdAt: string; updatedAt: string }>(items: T[]) =>
+        items.map(({ id, createdAt, updatedAt, ...rest }) => rest);
+      return {
+        settings: await s.getSettings(),
+        persons: plain(await s.listPersons()),
+        medications: plain(await s.listMedications()),
+        symptoms: plain(await s.listSymptoms()),
+        history: await s.listHistory(),
+      };
+    }
+
+    it('brings the app back to a fresh install, seed catalog included', async () => {
+      await store.addEntry({
+        personId: mia.id,
+        date: '2026-11-28',
+        time: null,
+        symptoms: [{ name: 'Zahnweh' }],
+      });
+      await store.deleteSymptom(fieber.id);
+
+      await store.deleteAllData();
+
+      expect(await visibleData(store)).toEqual(await visibleData(await otherDevice()));
+      expect((await store.listMedications()).map((m) => m.name)).toEqual([
+        'Ibuprofen',
+        'Paracetamol',
+      ]);
+    });
+
+    it('stays a fresh install after the app is reopened', async () => {
+      await store.deleteAllData();
+      store.close();
+
+      store = await openIllnessLogStore(dbName, { now: () => clock });
+
+      expect(await visibleData(store)).toEqual(await visibleData(await otherDevice()));
+    });
+  });
+
+  it('is saved as a file named after the local date of the export', async () => {
+    clock = new Date('2026-11-28T23:30:00');
+
+    const backup = await store.exportBackup();
+
+    expect(backupFileName(backup)).toBe('krankenbuch-2026-11-28.json');
   });
 });

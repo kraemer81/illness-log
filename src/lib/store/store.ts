@@ -27,7 +27,9 @@ import {
   type ThemePreference,
   type Unit,
 } from './rules';
+import { createBackup, type Backup } from './backup';
 
+export { backupFileName, readBackup, writeBackup, type Backup } from './backup';
 export {
   ValidationError,
   addDays,
@@ -264,15 +266,20 @@ class IllnessLogDb extends Dexie {
       entries: 'id, personId, date, [personId+date], dose.medicationId, *symptomIds',
     });
     // Runs only when the database is created, never after a later reopen.
-    this.on('populate', async (tx) => {
-      await tx
-        .table('medications')
-        .bulkAdd(SEED_MEDICATIONS.map((m) => ({ ...newMeta(now()), ...m, archived: false })));
-      await tx
-        .table('symptoms')
-        .bulkAdd(SEED_SYMPTOMS.map((name) => ({ ...newMeta(now()), name, archived: false })));
-    });
+    this.on('populate', (tx) => seedCatalog(tx.table('medications'), tx.table('symptoms'), now()));
   }
+}
+
+/** Adds the catalog of a fresh install (ADR 0003). */
+async function seedCatalog(
+  medications: EntityTable<Medication, 'id'>,
+  symptoms: EntityTable<Symptom, 'id'>,
+  now: Date,
+): Promise<void> {
+  await medications.bulkAdd(
+    SEED_MEDICATIONS.map((m) => ({ ...newMeta(now), ...m, archived: false })),
+  );
+  await symptoms.bulkAdd(SEED_SYMPTOMS.map((name) => ({ ...newMeta(now), name, archived: false })));
 }
 
 /**
@@ -393,6 +400,16 @@ export interface IllnessLogStore {
   listHistory(personId?: string): Promise<HistoryDay[]>;
   /** Emits the history like `listHistory` and again after every change. */
   watchHistory(personId?: string): Observable<HistoryDay[]>;
+  /** A backup of all settings, persons, catalog items and entries, made now. */
+  exportBackup(): Promise<Backup>;
+  /** Replaces all data with the backup's in one transaction; nothing is merged (ADR 0001). */
+  restoreBackup(backup: Backup): Promise<void>;
+  /**
+   * Brings the app back to a fresh install in one transaction: deletes all
+   * persons, catalog items and entries, resets the settings and adds the
+   * catalog of a fresh install again.
+   */
+  deleteAllData(): Promise<void>;
   /** Calls `listener` for every watched read that fails or hangs; returns an unsubscribe function. */
   onReadProblem(listener: (problem: ReadProblem) => void): () => void;
   close(): void;
@@ -614,6 +631,15 @@ export async function openIllnessLogStore(
         clearTimeout(slowTimer);
       }
     });
+  }
+
+  function allTables() {
+    return [db.settings, db.persons, db.medications, db.symptoms, db.entries];
+  }
+
+  /** Empties every table. Must run inside a transaction that includes all of them. */
+  async function clearAll(): Promise<void> {
+    await Promise.all(allTables().map((table) => table.clear()));
   }
 
   async function readSettings(): Promise<Settings> {
@@ -1146,6 +1172,39 @@ export async function openIllnessLogStore(
 
     watchHistory(personId) {
       return watch('Verlauf', () => readHistory(personId));
+    },
+
+    async exportBackup() {
+      return db.transaction('r', allTables(), async () =>
+        createBackup(
+          {
+            settings: await readSettings(),
+            persons: await readPersons(),
+            medications: await readMedications(),
+            symptoms: await readSymptoms(),
+            entries: await db.entries.toArray(),
+          },
+          now(),
+        ),
+      );
+    },
+
+    async restoreBackup(backup) {
+      await db.transaction('rw', allTables(), async () => {
+        await clearAll();
+        await db.settings.bulkAdd(settingRows(backup.settings));
+        await db.persons.bulkAdd(backup.persons);
+        await db.medications.bulkAdd(backup.medications);
+        await db.symptoms.bulkAdd(backup.symptoms);
+        await db.entries.bulkAdd(backup.entries);
+      });
+    },
+
+    async deleteAllData() {
+      await db.transaction('rw', allTables(), async () => {
+        await clearAll();
+        await seedCatalog(db.medications, db.symptoms, now());
+      });
     },
 
     onReadProblem(listener) {

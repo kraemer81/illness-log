@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import BackupCard from '../lib/components/BackupCard.svelte';
   import MedicationsCard from '../lib/components/MedicationsCard.svelte';
   import PersonsCard from '../lib/components/PersonsCard.svelte';
   import SymptomsCard from '../lib/components/SymptomsCard.svelte';
@@ -49,6 +50,8 @@
     {/each}
   </div>
 </section>
+
+<BackupCard />
 
 <style>
   .segmented {
