@@ -88,6 +88,23 @@ export function formatRelativeDay(date: string, today: string): string {
 }
 
 /**
+ * When an entry was, seen on `today` (both `YYYY-MM-DD`): "heute" or "gestern",
+ * else a short weekday with day and month, followed by the time or "ganztags",
+ * e.g. "heute 14:30", "gestern ganztags", "Mo 23.11. 08:10".
+ */
+export function formatEntryDateTime(date: string, time: string | null, today: string): string {
+  let day: string;
+  if (date === today) day = 'heute';
+  else if (date === addDays(today, -1)) day = 'gestern';
+  else {
+    const [, month, dayOfMonth] = date.split('-');
+    const weekday = WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]!.replace('.', '');
+    day = `${weekday} ${dayOfMonth}.${month}.`;
+  }
+  return `${day} ${time ?? 'ganztags'}`;
+}
+
+/**
  * When the next dose is possible, seen on `today`, e.g. "frühestens ab 18:30",
  * "frühestens ab morgen 02:30", "frühestens ab Mo., 30.11.2026 08:00".
  */

@@ -47,7 +47,10 @@
       </section>
     {/if}
     {#if activeTab === 'log'}
-      <LogTab ongotosettings={() => (activeTab = 'settings')} />
+      <LogTab
+        ongotosettings={() => (activeTab = 'settings')}
+        ongotohistory={() => (activeTab = 'history')}
+      />
     {:else if activeTab === 'history'}
       <HistoryTab />
     {:else}

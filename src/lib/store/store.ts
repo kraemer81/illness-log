@@ -400,6 +400,10 @@ export interface IllnessLogStore {
   listHistory(personId?: string): Promise<HistoryDay[]>;
   /** Emits the history like `listHistory` and again after every change. */
   watchHistory(personId?: string): Observable<HistoryDay[]>;
+  /** The first `limit` entries of the whole history, in history order, resolved like it. */
+  listRecentEntries(limit: number): Promise<HistoryEntry[]>;
+  /** Emits the recent entries like `listRecentEntries` and again after every change. */
+  watchRecentEntries(limit: number): Observable<HistoryEntry[]>;
   /** A backup of all settings, persons, catalog items and entries, made now. */
   exportBackup(): Promise<Backup>;
   /** Replaces all data with the backup's in one transaction; nothing is merged (ADR 0001). */
@@ -950,7 +954,8 @@ export async function openIllnessLogStore(
     });
   }
 
-  async function readHistory(personId?: string): Promise<HistoryDay[]> {
+  /** All entries, or only this person's, resolved for display, in history order. */
+  async function readHistoryEntries(personId?: string): Promise<HistoryEntry[]> {
     return db.transaction(
       'r',
       [db.persons, db.medications, db.symptoms, db.entries],
@@ -966,10 +971,9 @@ export async function openIllnessLogStore(
         const personById = new Map(persons.map((p) => [p.id, p]));
         const medicationById = new Map(medications.map((m) => [m.id, m]));
         const symptomById = new Map(symptoms.map((s) => [s.id, s]));
-        const days = new Map<string, HistoryEntry[]>();
-        for (const entry of entries.sort(byHistoryOrder)) {
+        return entries.sort(byHistoryOrder).map((entry): HistoryEntry => {
           const medication = entry.dose && medicationById.get(entry.dose.medicationId);
-          const shown: HistoryEntry = {
+          return {
             ...entry,
             // Deleting a person deletes their entries, and catalog items in use
             // are archived rather than deleted, so every reference resolves.
@@ -977,11 +981,21 @@ export async function openIllnessLogStore(
             ...(medication && { medication }),
             symptoms: entry.symptomIds.map((id) => symptomById.get(id)!),
           };
-          days.set(entry.date, [...(days.get(entry.date) ?? []), shown]);
-        }
-        return [...days].map(([date, entries]) => ({ date, entries }));
+        });
       },
     );
+  }
+
+  async function readHistory(personId?: string): Promise<HistoryDay[]> {
+    const days = new Map<string, HistoryEntry[]>();
+    for (const entry of await readHistoryEntries(personId)) {
+      days.set(entry.date, [...(days.get(entry.date) ?? []), entry]);
+    }
+    return [...days].map(([date, entries]) => ({ date, entries }));
+  }
+
+  async function readRecentEntries(limit: number): Promise<HistoryEntry[]> {
+    return (await readHistoryEntries()).slice(0, limit);
   }
 
   return {
@@ -1172,6 +1186,12 @@ export async function openIllnessLogStore(
 
     watchHistory(personId) {
       return watch('Verlauf', () => readHistory(personId));
+    },
+
+    listRecentEntries: readRecentEntries,
+
+    watchRecentEntries(limit) {
+      return watch('Letzte Einträge', () => readRecentEntries(limit));
     },
 
     async exportBackup() {

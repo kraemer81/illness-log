@@ -1149,6 +1149,89 @@ describe('entries', () => {
     });
   });
 
+  describe('recent entries', () => {
+    /** Adds a cough entry with `note` as its label, one minute after the previous one. */
+    async function add(fields: Partial<NewEntry> & { note: string }) {
+      clock = new Date(clock.getTime() + 60_000);
+      return store.addEntry(cough(fields));
+    }
+
+    it('are the newest entries of all persons in history order, at most the limit', async () => {
+      const leo = await store.addPerson({ name: 'Leo' });
+      await add({ date: '2026-11-26', time: null, note: 'Mia Do ganztags' });
+      await add({ personId: leo.id, date: '2026-11-28', time: '07:15', note: 'Leo Sa 07:15' });
+      await add({ date: '2026-11-27', time: '21:45', note: 'Mia Fr 21:45' });
+      await add({ personId: leo.id, date: '2026-11-28', time: null, note: 'Leo Sa ganztags' });
+      await add({ date: '2026-11-28', time: '09:30', note: 'Mia Sa 09:30, älter' });
+      await add({ personId: leo.id, date: '2026-11-28', time: '09:30', note: 'Leo Sa 09:30, neuer' });
+      await add({ personId: leo.id, date: '2026-11-27', time: '08:00', note: 'Leo Fr 08:00' });
+
+      const recent = await store.listRecentEntries(5);
+
+      expect(recent.map((e) => e.note)).toEqual([
+        'Leo Sa ganztags',
+        'Leo Sa 09:30, neuer',
+        'Mia Sa 09:30, älter',
+        'Leo Sa 07:15',
+        'Mia Fr 21:45',
+      ]);
+    });
+
+    it('are all entries when there are fewer than the limit, and none without entries', async () => {
+      expect(await store.listRecentEntries(5)).toEqual([]);
+
+      await add({ date: '2026-11-27', note: 'Fr' });
+      await add({ date: '2026-11-28', note: 'Sa' });
+
+      expect((await store.listRecentEntries(5)).map((e) => e.note)).toEqual(['Sa', 'Fr']);
+    });
+
+    it('show each entry with its person, medication and symptoms', async () => {
+      await store.addEntry(
+        entry({
+          dose: { medication: { id: ibuprofen.id }, amount: 150 },
+          symptoms: [symptom('Fieber'), symptom('Bauchweh')],
+        }),
+      );
+
+      const [shown] = await store.listRecentEntries(5);
+      expect([shown?.person.name, shown?.person.color]).toEqual(['Mia', mia.color]);
+      expect([shown?.medication?.name, shown?.medication?.unit]).toEqual(['Ibuprofen', 'mg']);
+      expect(shown?.symptoms.map((s) => s.name)).toEqual(['Fieber', 'Bauchweh']);
+    });
+
+    it('notify watchers when an entry is added, edited or deleted', async () => {
+      await add({ date: '2026-11-27', note: 'Fr' });
+      const seen: (string | undefined)[][] = [];
+      const subscription = store
+        .watchRecentEntries(1)
+        .subscribe((entries) => seen.push(entries.map((e) => e.note)));
+      await vi.waitFor(() => expect(seen.at(-1)).toEqual(['Fr']));
+
+      const newer = await add({ date: '2026-11-28', note: 'Sa' });
+      await vi.waitFor(() => expect(seen.at(-1)).toEqual(['Sa']));
+
+      await store.updateEntry(newer.id, cough({ date: '2026-11-28', note: 'Sa, korrigiert' }));
+      await vi.waitFor(() => expect(seen.at(-1)).toEqual(['Sa, korrigiert']));
+
+      await store.deleteEntry(newer.id);
+      await vi.waitFor(() => expect(seen.at(-1)).toEqual(['Fr']));
+
+      subscription.unsubscribe();
+    });
+
+    it('report a failing read under "Letzte Einträge"', async () => {
+      const problems: string[] = [];
+      onTestFinished(store.onReadProblem((p) => problems.push(`${p.data}: ${p.kind}`)));
+      store.close();
+
+      const subscription = store.watchRecentEntries(5).subscribe({ error: () => {} });
+      await vi.waitFor(() => expect(problems).toEqual(['Letzte Einträge: failed']));
+
+      subscription.unsubscribe();
+    });
+  });
+
   describe('editing', () => {
     /** The only entry of the history. */
     async function onlyEntry() {

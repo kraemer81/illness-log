@@ -1,18 +1,31 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import DoseStatusCard from '../lib/components/DoseStatusCard.svelte';
+  import EntryDialog from '../lib/components/EntryDialog.svelte';
   import EntryForm from '../lib/components/EntryForm.svelte';
   import PersonChips from '../lib/components/PersonChips.svelte';
+  import RecentEntriesCard from '../lib/components/RecentEntriesCard.svelte';
   import { useStore } from '../lib/store/context';
   import type {
     DoseStatusLine,
+    HistoryEntry,
     Medication,
     Person,
     Suggestions,
     Symptom,
   } from '../lib/store/store';
 
-  let { ongotosettings }: { ongotosettings: () => void } = $props();
+  let {
+    ongotosettings,
+    ongotohistory,
+  }: {
+    ongotosettings: () => void;
+    /** Opens Verlauf with its current filter. */
+    ongotohistory: () => void;
+  } = $props();
+
+  /** How many entries "Letzte Einträge" shows. */
+  const RECENT_ENTRIES = 5;
 
   const store = useStore();
 
@@ -31,9 +44,13 @@
   /** The selected person's dose status; unset until read, so the hint doesn't flash. */
   let doseStatus = $state<DoseStatusLine[] | undefined>();
   let entryForm = $state<EntryForm>();
+  /** The newest entries of all persons; unset until read, so the hint doesn't flash. */
+  let recentEntries = $state<HistoryEntry[] | undefined>();
+  let entryDialog = $state<EntryDialog>();
 
   const subscriptions = [
     store.watchPersons().subscribe((list) => (persons = list)),
+    store.watchRecentEntries(RECENT_ENTRIES).subscribe((list) => (recentEntries = list)),
     store.watchSettings().subscribe((settings) => (lastPersonId = settings.lastPersonId)),
     store.watchCatalog().subscribe((catalog) => {
       medications = catalog.medications.filter((m) => !m.archived);
@@ -101,4 +118,14 @@
       onsubmit={store.addEntry}
     />
   </section>
+
+  {#if recentEntries}
+    <RecentEntriesCard
+      entries={recentEntries}
+      onedit={(entry) => void entryDialog?.open(entry)}
+      onshowall={ongotohistory}
+    />
+  {/if}
+
+  <EntryDialog bind:this={entryDialog} {persons} />
 {/if}
