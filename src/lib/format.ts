@@ -2,6 +2,7 @@
 
 import {
   addDays,
+  formatOneDecimal,
   roundTemperature,
   UNIT_LABELS,
   type LocalDateTime,
@@ -32,6 +33,14 @@ export function formatDecimal(value: number): string {
   return value.toLocaleString('de-DE', { maximumFractionDigits: 2, useGrouping: false });
 }
 
+/**
+ * A number as it is typed into a field: decimal comma, every decimal kept,
+ * e.g. "2,5" or "0,125".
+ */
+export function formatDecimalInput(value: number): string {
+  return String(value).replace('.', ',');
+}
+
 /** An amount with its unit, e.g. "150 mg", "2,5 ml", "2 Sprühstöße". */
 export function formatAmount(amount: number, unit: Unit): string {
   const { one, other } = UNIT_LABELS[unit];
@@ -40,7 +49,7 @@ export function formatAmount(amount: number, unit: Unit): string {
 
 /** A body temperature with exactly one decimal, e.g. "39,7 °C", "38,0 °C". */
 export function formatTemperature(temperatureC: number): string {
-  return `${roundTemperature(temperatureC).toFixed(1).replace('.', ',')} °C`;
+  return `${formatOneDecimal(roundTemperature(temperatureC))} °C`;
 }
 
 /**

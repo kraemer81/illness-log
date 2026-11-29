@@ -48,11 +48,6 @@
 </section>
 
 <style>
-  h1 {
-    font-size: var(--font-size-title);
-    margin-bottom: var(--space-4);
-  }
-
   .segmented {
     display: flex;
     border: 1px solid var(--color-outline);

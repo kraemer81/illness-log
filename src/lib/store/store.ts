@@ -13,7 +13,6 @@ import {
   localMoment,
   localTime,
   minIntervalError,
-  nameError,
   nameKey,
   normalizeEntry,
   PERSON_COLORS,
@@ -21,6 +20,7 @@ import {
   SEED_SYMPTOMS,
   UNIT_LABELS,
   ValidationError,
+  validName,
   type PersonColor,
   type ThemePreference,
   type Unit,
@@ -29,6 +29,7 @@ import {
 export {
   ValidationError,
   addDays,
+  formatOneDecimal,
   localIsoDate,
   localTime,
   nameKey,
@@ -497,9 +498,7 @@ export async function openIllnessLogStore(
    * includes the persons table.
    */
   async function validatePerson(person: NewPerson, ownId?: string): Promise<NewPerson> {
-    const name = person.name.trim();
-    const error = nameError(name);
-    if (error) throw new ValidationError(error);
+    const name = validName(person.name);
     const key = nameKey(name);
     const clash = await db.persons.filter((p) => p.id !== ownId && nameKey(p.name) === key).first();
     if (clash) {
@@ -751,10 +750,8 @@ export async function openIllnessLogStore(
         .equals(personId)
         .filter((e) => e.dose?.medicationId === medicationId)
         .toArray();
-      /** Sorts like the dose's moment, untimed at the start of its day, then creation. */
-      const sortKey = (e: Entry) => `${e.date}T${e.time ?? '00:00'}|${e.createdAt}`;
       const latest = doses.reduce<Entry | undefined>(
-        (found, e) => (found && sortKey(found) >= sortKey(e) ? found : e),
+        (found, e) => (found && doseOrderKey(found) >= doseOrderKey(e) ? found : e),
         undefined,
       );
       return latest?.dose?.amount;

@@ -77,7 +77,10 @@ export function roundTemperature(temperatureC: number): number {
   return Math.round(temperatureC * 10) / 10;
 }
 
-const oneDecimal = (n: number) => n.toFixed(1).replace('.', ',');
+/** A number with a decimal comma and exactly one decimal, e.g. "38,0", "39,7". */
+export function formatOneDecimal(value: number): string {
+  return value.toFixed(1).replace('.', ',');
+}
 
 /**
  * Normalises an entry's own fields and rejects values the user has to correct
@@ -109,7 +112,7 @@ export function normalizeEntry(entry: NewEntry, now: Date): NewEntry {
     !(temperatureC >= MIN_TEMPERATURE_C && temperatureC <= MAX_TEMPERATURE_C)
   ) {
     throw new ValidationError(
-      `Die Temperatur muss zwischen ${oneDecimal(MIN_TEMPERATURE_C)} und ${oneDecimal(MAX_TEMPERATURE_C)} °C liegen.`,
+      `Die Temperatur muss zwischen ${formatOneDecimal(MIN_TEMPERATURE_C)} und ${formatOneDecimal(MAX_TEMPERATURE_C)} °C liegen.`,
     );
   }
   const note = entry.note?.trim();
@@ -142,8 +145,11 @@ function normalizeSymptomRef(ref: SymptomRef): SymptomRef {
   return { name: validName(ref.name) };
 }
 
-/** The trimmed name of a new catalog item; uniqueness is up to the store. */
-function validName(name: string): string {
+/**
+ * The trimmed name of a person or catalog item, or a German ValidationError;
+ * uniqueness is up to the store.
+ */
+export function validName(name: string): string {
   const trimmed = name.trim();
   const error = nameError(trimmed);
   if (error) throw new ValidationError(error);

@@ -55,7 +55,7 @@
     ist. Die App schlägt keine Abstände vor und hindert dich nie am Speichern.
   </p>
 
-  <ul>
+  <ul class="divided-list">
     {#each medications as medication (medication.id)}
       <li>
         <div class="medication">
@@ -104,26 +104,6 @@
 </section>
 
 <style>
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
-  li {
-    padding: var(--space-3) 0;
-    border-bottom: 1px solid var(--color-outline-variant);
-  }
-
-  li:first-child {
-    padding-top: 0;
-  }
-
-  li:last-child {
-    padding-bottom: 0;
-    border-bottom: none;
-  }
-
   .medication {
     display: flex;
     align-items: baseline;

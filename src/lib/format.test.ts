@@ -3,6 +3,7 @@ import {
   formatAge,
   formatAmount,
   formatDayHeading,
+  formatDecimalInput,
   formatEarliestNext,
   formatElapsed,
   formatHours,
@@ -54,6 +55,16 @@ describe('formatAmount', () => {
     [0.5, 'piece', '0,5 Stück'],
   ])('shows %d %s as %s', (amount, unit, expected) => {
     expect(formatAmount(amount, unit)).toBe(expected);
+  });
+});
+
+describe('formatDecimalInput', () => {
+  it.each([
+    [150, '150'],
+    [2.5, '2,5'],
+    [0.125, '0,125'],
+  ])('writes %d as %s', (value, expected) => {
+    expect(formatDecimalInput(value)).toBe(expected);
   });
 });
 

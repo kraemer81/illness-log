@@ -111,10 +111,3 @@
     />
   </section>
 {/if}
-
-<style>
-  h1 {
-    font-size: var(--font-size-title);
-    margin-bottom: var(--space-4);
-  }
-</style>

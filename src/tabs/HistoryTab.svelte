@@ -25,7 +25,7 @@
 {#each days ?? [] as day (day.date)}
   <section class="card">
     <h2>{formatDayHeading(day.date)}</h2>
-    <ul>
+    <ul class="divided-list">
       {#each day.entries as entry (entry.id)}
         <li>
           <span class="time">{entry.time ?? 'ganztags'}</span>
@@ -60,31 +60,9 @@
 {/each}
 
 <style>
-  h1 {
-    font-size: var(--font-size-title);
-    margin-bottom: var(--space-4);
-  }
-
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
   li {
     display: flex;
     gap: var(--space-3);
-    padding: var(--space-3) 0;
-    border-bottom: 1px solid var(--color-outline-variant);
-  }
-
-  li:first-child {
-    padding-top: 0;
-  }
-
-  li:last-child {
-    padding-bottom: 0;
-    border-bottom: none;
   }
 
   .time {
@@ -112,9 +90,5 @@
   .note {
     color: var(--color-on-surface-variant);
     white-space: pre-line;
-  }
-
-  .nowrap {
-    white-space: nowrap;
   }
 </style>

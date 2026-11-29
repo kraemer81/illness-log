@@ -68,7 +68,7 @@
     <p class="hint">Lege die erste Person an, um Einträge für sie zu erfassen.</p>
   {/if}
 
-  <ul>
+  <ul class="divided-list">
     {#each persons as person (person.id)}
       <li>
         {#if editing === person.id}
@@ -136,19 +136,14 @@
 </section>
 
 <style>
-  ul {
-    list-style: none;
-    margin: 0 0 var(--space-3);
-    padding: 0;
+  /* Unlike other lists, a divider also separates the last person from what follows. */
+  .divided-list {
+    margin-bottom: var(--space-3);
   }
 
-  li {
-    padding: var(--space-3) 0;
+  .divided-list > li:last-child {
+    padding-bottom: var(--space-3);
     border-bottom: 1px solid var(--color-outline-variant);
-  }
-
-  li:first-child {
-    padding-top: 0;
   }
 
   .person {

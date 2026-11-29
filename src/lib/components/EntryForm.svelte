@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import { errorMessage } from '../errorMessage';
-  import { formatUnit, parseDecimal } from '../format';
+  import { formatDecimalInput, formatUnit, parseDecimal } from '../format';
   import {
     localIsoDate,
     localTime,
@@ -128,7 +128,7 @@
     let current = true;
     lastAmount(personId, medicationId).then(
       (amount) => {
-        if (current && !amountTyped) amountText = amount === undefined ? '' : formatAmount(amount);
+        if (current && !amountTyped) amountText = amount === undefined ? '' : formatDecimalInput(amount);
       },
       // Without a pre-fill the amount is simply typed.
       () => undefined,
@@ -137,11 +137,6 @@
       current = false;
     };
   });
-
-  /** An amount as typed: decimal comma, every decimal kept. */
-  function formatAmount(amount: number): string {
-    return String(amount).replace('.', ',');
-  }
 
   async function openNote() {
     showNote = true;
@@ -263,7 +258,7 @@
     reset();
     clearFeedback();
     medicationId = line.medication.id;
-    if (line.amount !== undefined) amountText = formatAmount(line.amount);
+    if (line.amount !== undefined) amountText = formatDecimalInput(line.amount);
     // Keeps the pre-filled amount even if the last amount arrives later.
     amountTyped = true;
     const offered = new Set(symptoms.map((s) => s.id));

@@ -107,9 +107,20 @@ h2 {
   font-weight: 500;
 }
 
+/* The title of a tab. */
+h1 {
+  font-size: var(--font-size-title);
+  margin-bottom: var(--space-4);
+}
+
 h2 {
   font-size: var(--font-size-body);
   margin-bottom: var(--space-3);
+}
+
+/* Keeps a value such as "150 mg" or "38,5 °C" on one line. */
+.nowrap {
+  white-space: nowrap;
 }
 
 .card {
@@ -121,6 +132,27 @@ h2 {
 
 .card + .card {
   margin-top: var(--space-4);
+}
+
+/* A plain list whose items are separated by a divider line. */
+.divided-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.divided-list > li {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-outline-variant);
+}
+
+.divided-list > li:first-child {
+  padding-top: 0;
+}
+
+.divided-list > li:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
 }
 
 /* Buttons: text, tonal and filled variants; add .danger for destructive actions. */

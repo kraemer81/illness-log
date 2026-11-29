@@ -33,7 +33,7 @@
   {#if lines.length === 0}
     <p class="hint">In den letzten 24 Stunden wurde nichts gegeben.</p>
   {:else}
-    <ul>
+    <ul class="divided-list">
       {#each lines as line (line.entryId)}
         <li>
           <div class="details">
@@ -58,27 +58,10 @@
 </section>
 
 <style>
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
   li {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-3) 0;
-    border-bottom: 1px solid var(--color-outline-variant);
-  }
-
-  li:first-child {
-    padding-top: 0;
-  }
-
-  li:last-child {
-    padding-bottom: 0;
-    border-bottom: none;
   }
 
   .details {
@@ -102,10 +85,6 @@
     font-size: var(--font-size-label);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-  }
-
-  .nowrap {
-    white-space: nowrap;
   }
 
   button {
