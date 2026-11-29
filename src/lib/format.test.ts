@@ -9,6 +9,7 @@ import {
   formatElapsed,
   formatHours,
   formatRelativeDay,
+  formatRestoreSuccess,
   formatTemperature,
   formatUnit,
   parseDecimal,
@@ -168,5 +169,15 @@ describe('formatCount', () => {
     [0, 'Symptom', 'Symptome', '0 Symptome'],
   ])('counts %d as %s/%s: %s', (count, one, other, expected) => {
     expect(formatCount(count, one, other)).toBe(expected);
+  });
+});
+
+describe('formatRestoreSuccess', () => {
+  it.each([
+    [3, 120, 'Import erfolgreich: 3 Personen, 120 Einträge'],
+    [1, 1, 'Import erfolgreich: 1 Person, 1 Eintrag'],
+    [0, 0, 'Import erfolgreich: 0 Personen, 0 Einträge'],
+  ])('reports %d persons and %d entries as %s', (persons, entries, expected) => {
+    expect(formatRestoreSuccess(persons, entries)).toBe(expected);
   });
 });

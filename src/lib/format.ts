@@ -102,7 +102,14 @@ export function formatHours(hours: number): string {
   return `${formatDecimal(hours)} h`;
 }
 
-/** A count with the singular or plural noun, e.g. "1 Symptom", "14 Medikamente". */
-export function formatCount(count: number, one: string, other: string): string {
-  return `${count} ${count === 1 ? one : other}`;
+/** A count with its noun, singular for exactly 1, e.g. "1 Person", "3 Personen". */
+export function formatCount(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The message after restoring a backup, e.g. "Import erfolgreich: 3 Personen, 120 Einträge". */
+export function formatRestoreSuccess(persons: number, entries: number): string {
+  const personCount = formatCount(persons, 'Person', 'Personen');
+  const entryCount = formatCount(entries, 'Eintrag', 'Einträge');
+  return `Import erfolgreich: ${personCount}, ${entryCount}`;
 }

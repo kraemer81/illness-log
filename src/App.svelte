@@ -77,7 +77,14 @@
     padding: var(--space-4);
   }
 
+  /* Pinned to the top, so it is seen however far the page is scrolled. */
   .read-problems {
+    position: sticky;
+    top: env(safe-area-inset-top);
+    z-index: 1;
+    max-height: 50dvh;
+    overflow-y: auto;
+    box-shadow: var(--elevation-2);
     margin-bottom: var(--space-4);
     border-color: var(--color-error);
     color: var(--color-error);
